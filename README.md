@@ -1,7 +1,7 @@
 # Vigie
 
 L'état de votre Mac en direct : processeur, mémoire, stockage, batterie, réseau.
-Une fenêtre, un widget flottant et un résumé dans la barre des menus.
+Un widget dans la barre des menus, et une fenêtre pour les détails.
 
 ## Installer
 
@@ -17,7 +17,7 @@ Pour la retirer : `bash desinstaller.sh`.
 ## Mettre à jour
 
 Le bouton **Mettre à jour** télécharge la version publiée ici, l'installe et
-relance l'app. Réglages et position du widget sont conservés, et un échec laisse
+relance l'app. Les réglages sont conservés, et un échec laisse
 la version actuelle en place. Vigie ne contacte GitHub qu'à ce moment-là, et
 n'envoie aucune donnée sur votre Mac.
 
@@ -41,13 +41,17 @@ fusionner sur la branche par défaut.
 
 ## Le widget
 
-Il se déplace à la souris et retient sa position. Un clic sur un réservoir ouvre
-son détail dans Vigie. Depuis la barre des menus, vous
-pouvez le garder au premier plan ou le poser sur le bureau, le masquer, et ouvrir
-Vigie à la connexion.
+Il vit dans la barre des menus : trois capsules miniatures donnent le niveau du
+processeur, de la mémoire et du stockage. Elles suivent la couleur de la barre et
+passent à l'orange ou au rouge seulement en cas de problème.
 
-Ce n'est pas un widget de la galerie d'Apple : ceux-ci exigent une app Swift
-signée et ne se rafraîchissent pas chaque seconde.
+- **Clic** : le panneau descend, avec les applications qui consomment le plus.
+  Un clic ailleurs le referme.
+- **Tirer le panneau**, ou l'épingle : il reste à l'écran, à la place choisie.
+- **Clic droit** : réglages, processeur en chiffres, ouverture à la connexion.
+
+Fenêtre fermée, Vigie quitte le Dock et ne garde que cette icône. Si la barre des
+menus est pleine, macOS cache les icônes en trop, surtout près de l'encoche.
 
 ## Limites
 

@@ -107,8 +107,7 @@ def lire_batterie(brut):
     return {}
 
 
-def lire_ps(texte, nombre=8):
-    """Processus les plus gourmands, triés par processeur puis par mémoire."""
+def lire_processus(texte):
     procs = []
     for ligne in texte.splitlines():
         champs = ligne.split(None, 3)
@@ -121,10 +120,47 @@ def lire_ps(texte, nombre=8):
         if champs[3] == "ps" or pid == 0:
             continue
         procs.append({"pid": pid, "nom": champs[3].strip(), "cpu": cpu, "memoire": rss})
-    return {
-        "cpu": sorted(procs, key=lambda p: -p["cpu"])[:nombre],
-        "memoire": sorted(procs, key=lambda p: -p["memoire"])[:nombre],
-    }
+    return procs
+
+
+def gourmands(liste, nombre):
+    """Les premiers par processeur, et les premiers par mémoire."""
+    return {cle: sorted(liste, key=lambda p: -p[cle])[:nombre] for cle in ("cpu", "memoire")}
+
+
+def lire_ps(texte, nombre=8):
+    return gourmands(lire_processus(texte), nombre)
+
+
+# Ces processus font partie de macOS, mais leur nom n'évoque rien.
+NOMS_SYSTEME = (("WindowServer", "Affichage de macOS"), ("kernel_task", "Noyau de macOS"),
+                ("mds", "Spotlight"), ("mdworker", "Spotlight"),
+                ("com.apple.WebKit", "Pages web"), ("backupd", "Time Machine"))
+
+
+def application(executable, nom):
+    """(nom, dossier .app ou None) : « …/Google Chrome.app/…/Helper » donne Google Chrome."""
+    trouve = re.match(r"(/.*?/([^/]+)\.app)/", executable or "")
+    if trouve:
+        return trouve.group(2), trouve.group(1)
+    for debut, clair in NOMS_SYSTEME:
+        if nom.startswith(debut):
+            return clair, None
+    # « com.apple.audio.SandboxHelper » : seule la fin dit quelque chose.
+    return (nom.rsplit(".", 1)[-1] if nom.startswith("com.") else nom), None
+
+
+def regrouper(procs, trouver):
+    """Additionne les processus d'une même application. `trouver` : processus -> (nom, dossier)."""
+    groupes, dossiers = {}, {}
+    for p in procs:
+        nom, dossier = trouver(p)
+        g = groupes.setdefault(nom, {"nom": nom, "cpu": 0, "memoire": 0})
+        g["cpu"] += p["cpu"]
+        g["memoire"] += p["memoire"]
+        if dossier:
+            dossiers[nom] = dossier
+    return list(groupes.values()), dossiers
 
 
 def lire_profil(brut):
@@ -167,16 +203,16 @@ def verdict(m):
 
     if ram["pression"] == "critique":
         nom = " %s en occupe le plus." % gourmand_ram[0]["nom"] if gourmand_ram else ""
-        return {"niveau": "critique", "titre": "La mémoire est saturée",
+        return {"niveau": "critique", "titre": "Mémoire saturée",
                 "detail": "Quittez une application pour retrouver de la fluidité." + nom}
     if libre < 0.05:
-        return {"niveau": "critique", "titre": "Le stockage est presque plein",
+        return {"niveau": "critique", "titre": "Stockage presque plein",
                 "detail": "Libérez de la place : macOS ralentit quand il en manque."}
     if m["thermique"] is not None and m["thermique"] >= 2:
-        return {"niveau": "critique", "titre": "Le Mac chauffe et ralentit",
-                "detail": "Laissez-le refroidir ou quittez l'application la plus active."}
+        return {"niveau": "critique", "titre": "Le Mac chauffe",
+                "detail": "Il ralentit pour refroidir. Laissez-le au repos ou quittez l'application la plus active."}
     if ram["pression"] == "elevee":
-        return {"niveau": "attention", "titre": "La mémoire est très sollicitée",
+        return {"niveau": "attention", "titre": "Mémoire très sollicitée",
                 "detail": "macOS compense, mais fermer une application aiderait."}
     if libre < 0.12:
         return {"niveau": "attention", "titre": "Le stockage se remplit",
@@ -184,12 +220,25 @@ def verdict(m):
     moyenne = m["historique"]["cpu"][-15:]
     if len(moyenne) == 15 and sum(moyenne) / 15 > 85:
         nom = "%s est l'application la plus active." % top[0]["nom"] if top else ""
-        return {"niveau": "attention", "titre": "Le processeur est très occupé", "detail": nom}
+        return {"niveau": "attention", "titre": "Processeur très occupé", "detail": nom}
     if batterie and not batterie["secteur"] and batterie["pourcentage"] <= 15:
-        return {"niveau": "attention", "titre": "La batterie est faible",
+        return {"niveau": "attention", "titre": "Batterie faible",
                 "detail": "Branchez le Mac bientôt."}
     return {"niveau": "bon", "titre": "Tout va bien",
             "detail": "Aucun problème détecté."}
+
+
+def alertes(m):
+    """Niveau d'alerte de chaque réservoir de la barre des menus, None si tout va bien."""
+    ram, d = m["ram"], m["disque"]
+    libre = d["disponible"] / d["total"] if d["total"] else 1
+    recent = m["historique"]["cpu"][-15:]
+    occupe = len(recent) == 15 and sum(recent) / 15 > 85
+    return {
+        "cpu": "critique" if (m["thermique"] or 0) >= 2 else "attention" if occupe else None,
+        "ram": {"elevee": "attention", "critique": "critique"}.get(ram["pression"]),
+        "disque": "critique" if libre < 0.05 else "attention" if libre < 0.12 else None,
+    }
 
 
 # --- Collecteur -----------------------------------------------------------
@@ -206,6 +255,8 @@ class Collecteur:
         self._precedent = None
         self._hist = {k: deque(maxlen=HISTORIQUE) for k in ("cpu", "ram", "recu", "envoye")}
         self._cache = {}
+        self._executables = {}
+        self._dossiers = {}
 
     def abonner(self, fonction):
         self._abonnes.append(fonction)
@@ -267,11 +318,12 @@ class Collecteur:
             "reseau": {"recu": debits["recu"], "envoye": debits["envoye"]},
             "batterie": self._batterie(),
             "thermique": self._thermique(),
-            "processus": self._periodique("ps", 3, self._processus),
+            **self._periodique("ps", 3, self._processus),
             "allume_depuis": int(time.time() - psutil.boot_time()),
             "historique": {k: list(v) for k, v in self._hist.items()},
         }
         m["verdict"] = verdict(m)
+        m["alertes"] = alertes(m)
         return m
 
     def _ram(self):
@@ -362,7 +414,28 @@ class Collecteur:
             return None
 
     def _processus(self):
-        return lire_ps(commande("ps", "-Aceo", "pid,pcpu,rss,comm").decode("utf-8", "replace"))
+        procs = lire_processus(
+            commande("ps", "-Aceo", "pid,pcpu,rss,comm").decode("utf-8", "replace"))
+        connus = {}
+
+        def trouver(p):
+            cle = (p["pid"], p["nom"])  # le nom protège d'un numéro réutilisé
+            executable = self._executables.get(cle)
+            if executable is None:
+                try:
+                    executable = psutil.Process(p["pid"]).exe() or ""
+                except (psutil.Error, OSError):
+                    executable = ""
+            connus[cle] = executable
+            return application(executable, p["nom"])
+        apps, dossiers = regrouper(procs, trouver)
+        self._executables = connus
+        self._dossiers = dossiers
+        return {"processus": gourmands(procs, 8), "applications": gourmands(apps, 3)}
+
+    def dossier_application(self, nom):
+        """Emplacement d'une application vue en cours d'exécution, ou None."""
+        return self._dossiers.get(nom)
 
     def _charger_machine(self):
         """Fiche d'identité : lue une seule fois, system_profiler est lent."""

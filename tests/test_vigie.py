@@ -61,6 +61,36 @@ class Lecture(unittest.TestCase):
         self.assertEqual([p["nom"] for p in r["cpu"]], ["python3", "Google Chrome Helper"])
         self.assertEqual(r["memoire"][0]["memoire"], 2048 * 1024)
 
+    def test_regroupe_les_processus_d_une_application(self):
+        chrome = "/Applications/Google Chrome.app/Contents/"
+        chemins = {1: chrome + "MacOS/Google Chrome", 2: chrome + "Frameworks/X.framework/"
+                   "Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper", 3: ""}
+        procs = mesures.lire_processus(
+            "PID %CPU RSS COMM\n1 5.0 1000 Google Chrome\n2 7.5 3000 Google Chrome Helper\n"
+            "3 9.0 500 WindowServer\n")
+        apps, dossiers = mesures.regrouper(
+            procs, lambda p: mesures.application(chemins[p["pid"]], p["nom"]))
+        premiers = mesures.gourmands(apps, 3)["cpu"]
+        self.assertEqual([(a["nom"], a["cpu"]) for a in premiers],
+                         [("Google Chrome", 12.5), ("Affichage de macOS", 9.0)])
+        self.assertEqual(premiers[0]["memoire"], 4000 * 1024)
+        self.assertEqual(dossiers, {"Google Chrome": "/Applications/Google Chrome.app"})
+
+    def test_noms_techniques_raccourcis(self):
+        self.assertEqual(mesures.application("", "com.apple.audio.SandboxHelper")[0],
+                         "SandboxHelper")
+        self.assertEqual(mesures.application("/usr/bin/x", "com.apple.WebKit.GPU")[0], "Pages web")
+        self.assertEqual(mesures.application(None, "python3.11")[0], "python3.11")
+
+    def test_alertes_par_reservoir(self):
+        m = {"ram": {"pression": "elevee"}, "disque": {"disponible": 4, "total": 100},
+             "thermique": 0, "historique": {"cpu": [95.0] * 20}}
+        self.assertEqual(mesures.alertes(m),
+                         {"cpu": "attention", "ram": "attention", "disque": "critique"})
+        m = {"ram": {"pression": "normale"}, "disque": {"disponible": 40, "total": 100},
+             "thermique": None, "historique": {"cpu": [95.0] * 3}}
+        self.assertEqual(set(mesures.alertes(m).values()), {None})
+
     def test_profil_absent(self):
         self.assertEqual(mesures.lire_profil(b""), {})
         self.assertIsNone(mesures.lire_profil(b"{}")["puce"])

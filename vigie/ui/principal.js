@@ -66,7 +66,7 @@ function classer() {
   eau.reveiller(2200);
 }
 function ouvrirBac(cle) { ouvert = ouvert === cle ? null : cle; classer(); if (derniere) dessiner(derniere); }
-// Appelée par le widget : montre directement le réservoir demandé.
+// Appelée par le panneau : montre directement le réservoir demandé.
 function montrerBac(cle) { choisir($("#t-direct")); ouvert = cle; classer(); if (derniere) dessiner(derniere); }
 
 blocs.forEach((b, i) => {
@@ -570,13 +570,21 @@ async function lireVersion() {
   if (version || !window.pywebview?.api?.version) return;
   const v = await api().version();
   version = v.version;
-  if (v.vient_de_changer) dire(`Vigie ${v.version} est installée.`);
+  if (v.vient_de_changer) dire(`Vigie ${v.version} est installée. ${v.nouveau}`);
 }
 
 // --- Départ -----------------------------------------------------------------------------------
 const caseWidget = $("#voir-widget");
-caseWidget.onchange = () => api().afficher_widget(caseWidget.checked);
-async function lirePreferences() { if (window.pywebview?.api?.preferences) caseWidget.checked = (await api().preferences()).widget; }
+caseWidget.onchange = () => api().epingler(caseWidget.checked);
+let iconeSignalee = false;
+async function lirePreferences() {
+  if (!window.pywebview?.api?.preferences) return;
+  const p = await api().preferences();
+  caseWidget.checked = p.epingle;
+  if (p.icone_visible !== false || iconeSignalee) return;
+  iconeSignalee = true;
+  dire("macOS cache l'icône de Vigie, faute de place dans la barre des menus. Retirez une autre icône pour la voir.");
+}
 for (const f of [lireVersion, lirePreferences]) { f(); window.addEventListener("pywebviewready", f); }
 window.addEventListener("focus", lirePreferences);
 

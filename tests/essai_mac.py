@@ -1,4 +1,4 @@
-"""Essai de l'app complète sur un vrai Mac : fenêtres, widget, barre des menus.
+"""Essai de l'app complète sur un vrai Mac : barre des menus, panneau, fenêtre.
 
 À lancer avec le Python de l'installation. Ne supprime aucun fichier.
 """
@@ -84,6 +84,42 @@ def couts():
         ["vm_stat"], stdout=subprocess.PIPE)), "directe", cout(lambda: mesures.commande("vm_stat")))
 
 
+def vraie_souris(bouton, panneau):
+    """De vrais clics, si ce Mac autorise l'essai à piloter la souris."""
+    import Quartz
+    if not Quartz.CGPreflightPostEventAccess():
+        print("souris non pilotable ici, clics réels non vérifiés")
+        return
+    haut = AppKit.NSScreen.screens()[0].frame().size.height
+
+    def clic(x, y, droit=False):
+        genres = ((Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp) if droit
+                  else (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp))
+        for genre in (Quartz.kCGEventMouseMoved,) + genres:
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(
+                None, genre, (x, y), Quartz.kCGMouseButtonRight if droit else 0))
+            time.sleep(0.08)
+    f = bouton.window().frame()
+    icone = (f.origin.x + f.size.width / 2, haut - f.origin.y - f.size.height / 2)
+    clic(*icone)
+    verifier("clic réel sur l'icône", attendre(lambda: panneau.isVisible(), 5))
+    time.sleep(1)
+    verifier("le panneau reste ouvert", panneau.isVisible())
+    c = panneau.frame()
+    ici = (c.origin.x + c.size.width / 2, haut - c.origin.y - c.size.height + 90)
+    clic(*ici)
+    verifier("clic réel sur la mémoire", attendre(
+        lambda: v.widget.evaluate_js("choix") == "ram" and panneau.isVisible(), 5))
+    clic(*icone)
+    verifier("clic réel sur l'icône : fermeture", attendre(lambda: not panneau.isVisible(), 5))
+    time.sleep(0.6)
+    clic(*icone)
+    attendre(lambda: panneau.isVisible(), 5)
+    time.sleep(1)
+    clic(300, haut - 200)
+    verifier("clic réel ailleurs : fermeture", attendre(lambda: not panneau.isVisible(), 5))
+
+
 def essai():
     js = v.principale.evaluate_js
     texte = lambda s: js("document.querySelector(%s).textContent" % json.dumps(s))  # noqa: E731
@@ -97,52 +133,94 @@ def essai():
     fiche = dict(v.collecteur.machine())
     fiche.pop("serie", None)
     print(json.dumps(fiche, ensure_ascii=False))
-    verifier("widget rempli", attendre(lambda: "%" in v.widget.evaluate_js(
-        "document.querySelector('#ram strong').textContent")))
     m = v.collecteur.instantane()
     verifier("mémoire détaillée", m["ram"]["reservee"] > 0 and m["ram"]["compressee"] >= 0)
     verifier("processus listés", len(m["processus"]["cpu"]), 8)
 
-    w, p = v.widget.native, v.principale.native
-    verifier("widget visible", w.isVisible())
-    verifier("widget devant", w.level(), AppKit.NSFloatingWindowLevel)
-    v.placer_widget(False)
-    verifier("widget sur le bureau", attendre(lambda: w.level() == -1, 5))
-    v.placer_widget(True)
-    v.afficher_widget(False)
-    verifier("widget masqué", attendre(lambda: not w.isVisible(), 5))
-    v.afficher_widget(True)
-    verifier("widget réaffiché", attendre(lambda: w.isVisible(), 5))
-    verifier("barre des menus", attendre(
-        lambda: "CPU" in v._barre.element.button().title(), 5))
-    verifier("premier clic direct", v.widget.native.contentView().acceptsFirstMouse_(None))
+    w, p, b = v.widget.native, v.principale.native, v._barre
+    dans = v.widget.evaluate_js
+    bouton = b.element.button()
+    ecran = AppKit.NSScreen.mainScreen().frame().size
+    f = bouton.window().frame()
+    print("icône : position %d sur %d, largeur %d, affichée : %s" % (
+        f.origin.x, ecran.width, f.size.width, b.vue))
+    verifier("icône compacte", f.size.width < 45)
+    verifier("icône affichée", attendre(lambda: b.vue, 5))
+    verifier("niveaux dans l'icône", all(n > 1 for n in b.icone.niveaux))
+    verifier("description lue par VoiceOver", "mémoire" in bouton.accessibilityLabel())
+    verifier("panneau fermé au départ", not w.isVisible())
 
-    AppHelper.callAfter(p.performClose_, None)
-    verifier("fermer masque la fenêtre", attendre(lambda: not p.isVisible(), 5))
-    AppHelper.callAfter(AppKit.NSApp.delegate().applicationShouldHandleReopen_hasVisibleWindows_,
-                        AppKit.NSApp, False)
-    verifier("le Dock rouvre la fenêtre", attendre(lambda: p.isVisible(), 5))
+    cliquer = lambda: AppHelper.callAfter(bouton.performClick_, None)  # noqa: E731
+    cliquer()
+    verifier("un clic ouvre le panneau", attendre(lambda: w.isVisible() and w.alphaValue() > 0.99, 5))
+    print("verre :", w.contentView().className(), "transparence réduite :", AppKit.NSWorkspace
+          .sharedWorkspace().accessibilityDisplayShouldReduceTransparency())
+    c = w.frame()
+    verifier("panneau sous l'icône", c.origin.x - 1 <= f.origin.x <= c.origin.x + c.size.width
+             and 0 < f.origin.y - c.origin.y - c.size.height < 20)
+    verifier("panneau animé", attendre(lambda: not dans("document.hidden"), 5))
+    verifier("applications du panneau", attendre(
+        lambda: dans("document.querySelectorAll('#detail .ligne').length") == 3, 5))
+    time.sleep(3)
+    print("panneau :", dans("[...document.querySelectorAll('.bac strong, .ligne')].map(n => "
+                            "n.textContent + (n.querySelector('img')?.naturalWidth ?? '')).join(' | ')"))
+    print("erreurs du panneau :", dans("JSON.stringify(erreurs)"), "carte graphique :", dans("!!eau.gl"))
+    dans("document.querySelector('#ram').click()")
+    time.sleep(2)
+    cliquer()
+    verifier("un second clic le ferme", attendre(lambda: not w.isVisible(), 5))
+    time.sleep(0.5)
 
-    print("carte graphique utilisée :", js("!!eau.gl"))
-    v.widget.evaluate_js("pywebview.api.ouvrir('cpu')")
-    verifier("le widget ouvre un réservoir", attendre(lambda: js("ouvert") == "cpu", 5))
-    verifier("applications listées", attendre(
-        lambda: js("document.querySelectorAll('#procs-cpu li').length") == 8, 5))
+    dans("pywebview.api.epingler(true)")
+    verifier("panneau épinglé", attendre(
+        lambda: w.isVisible() and w.level() == AppKit.NSFloatingWindowLevel, 5))
+    verifier("bouton épinglé", attendre(lambda: dans("epingle"), 5))
+    verifier("premier clic direct", barre.vue_web(v.widget).acceptsFirstMouse_(None))
+
     def deborder():
         z = AppKit.NSScreen.mainScreen().frame()
         w.setFrameOrigin_((z.origin.x + z.size.width - 224, w.frame().origin.y))
         barre.ramener(w)
     AppHelper.callAfter(deborder)
     z = AppKit.NSScreen.mainScreen().visibleFrame()
-    verifier("widget ramené à l'écran", attendre(lambda: abs(
+    verifier("panneau ramené à l'écran", attendre(lambda: abs(
         w.frame().origin.x + w.frame().size.width - z.origin.x - z.size.width) < 1, 5))
-    consommation("fenêtre et widget")
+    consommation("fenêtre et panneau épinglé")
+
+    politique = AppKit.NSApp.activationPolicy
     AppHelper.callAfter(p.performClose_, None)
-    consommation("widget seul")
-    v.afficher_widget(False)
-    consommation("tout masqué")
-    v.afficher_widget(True)
-    AppHelper.callAfter(v.ouvrir)
+    verifier("fermer masque la fenêtre", attendre(lambda: not p.isVisible(), 5))
+    verifier("Vigie quitte le Dock", attendre(
+        lambda: politique() == AppKit.NSApplicationActivationPolicyAccessory, 5))
+    consommation("panneau épinglé seul")
+    v.epingler(False)
+    verifier("panneau rangé", attendre(lambda: not w.isVisible(), 5))
+    verifier("icône toujours là", b.visible())
+    consommation("icône seule")
+    cliquer()
+    verifier("le panneau s'ouvre sans la fenêtre", attendre(lambda: w.isVisible(), 5))
+    consommation("panneau ouvert")
+
+    print("carte graphique utilisée :", js("!!eau.gl"))
+    dans("pywebview.api.ouvrir('cpu')")
+    verifier("le panneau ouvre un réservoir", attendre(lambda: js("ouvert") == "cpu", 5))
+    verifier("la fenêtre revient", attendre(lambda: p.isVisible(), 5))
+    verifier("et le panneau se referme", attendre(lambda: not w.isVisible(), 5))
+    verifier("Vigie revient dans le Dock", politique(), AppKit.NSApplicationActivationPolicyRegular)
+    verifier("applications listées", attendre(
+        lambda: js("document.querySelectorAll('#procs-cpu li').length") == 8, 5))
+    AppHelper.callAfter(p.performClose_, None)
+    attendre(lambda: not p.isVisible(), 5)
+    AppHelper.callAfter(AppKit.NSApp.delegate().applicationShouldHandleReopen_hasVisibleWindows_,
+                        AppKit.NSApp, False)
+    verifier("ouvrir l'app rouvre la fenêtre", attendre(lambda: p.isVisible(), 5))
+    AppHelper.callAfter(b.basculerChiffres_, None)
+    verifier("chiffres dans la barre", attendre(lambda: "%" in bouton.title(), 5))
+    print("largeur avec les chiffres :", bouton.window().frame().size.width)
+    time.sleep(1.5)
+    AppHelper.callAfter(b.basculerChiffres_, None)
+    verifier("puis sans", attendre(lambda: not bouton.title(), 5))
+    vraie_souris(bouton, w)
 
     couts()
 
@@ -155,7 +233,7 @@ def essai():
     # L'analyse complète, par son bouton, sur les vrais dossiers de ce Mac.
     debut = time.time()
     js("document.querySelector('#analyser').click()")
-    verifier("analyse terminée", attendre(lambda: texte("#analyser") == "Relancer l'analyse", 200))
+    verifier("analyse terminée", attendre(lambda: texte("#analyser") == "Relancer l'analyse", 420))
     r = v.entretien.etat_analyse()
     print("analyse en %d s :" % (time.time() - debut), texte("#st-note"),
           [(d["nom"], round(d["octets"] / 1e9, 1)) for d in r.get("dossiers", [])],

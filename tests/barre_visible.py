@@ -22,7 +22,7 @@ subprocess.run(["open", os.path.expanduser("~/Applications/Vigie.app")], check=T
 for _ in range(40):
     time.sleep(0.5)
     apres = elements()
-    if any(l > 100 for _, l in set(apres) - set(avant)):
+    if set(apres) - set(avant):
         break
 time.sleep(4)
 a_vigie = sorted((f["kCGWindowLayer"], int(f["kCGWindowBounds"]["Width"]))
@@ -32,7 +32,7 @@ print("fenêtres de Vigie (couche, largeur) :", a_vigie)
 alertes = [f.get("kCGWindowOwnerName") for f in fenetres()
            if f.get("kCGWindowOwnerName") == "UserNotificationCenter"]
 print("demandes d'autorisation :", alertes)
-ok = (any(l > 100 for _, l in set(apres) - set(avant)) and not alertes
-      and {0, 3} <= {c for c, _ in a_vigie})
+nouveaux = set(apres) - set(avant)
+ok = nouveaux and all(l < 45 for _, l in nouveaux) and not alertes and 0 in {c for c, _ in a_vigie}
 print("OK" if ok else "ÉCHEC")
 sys.exit(not ok)

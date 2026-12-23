@@ -10,7 +10,7 @@ jobs:
   mac:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[essai mac]')
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

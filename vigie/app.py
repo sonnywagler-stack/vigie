@@ -1,4 +1,4 @@
-"""Fenêtre principale, widget flottant et élément de la barre des menus."""
+"""Fenêtre principale, et panneau de la barre des menus."""
 
 import base64
 import json
@@ -18,7 +18,9 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 DONNEES = os.path.expanduser(
     "~/Library/Application Support/Vigie" if MAC else "~/.local/share/vigie")
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
-WIDGET = (300, 306)
+WIDGET = (320, 382)
+# Affiché une fois, à la première ouverture après la mise à jour.
+NOUVEAU = "Le widget est maintenant dans la barre des menus, en haut de l'écran."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
 MENUS = {
     "global.quit": "Quitter", "global.cancel": "Annuler",
@@ -54,11 +56,11 @@ def page(nom):
 
 
 class Preferences:
-    """Petit fichier JSON : widget affiché ou non, et sa position dans les plans."""
+    """Petit fichier JSON : panneau épinglé ou non, sa place, chiffres dans la barre."""
 
     def __init__(self):
         self._fichier = os.path.join(DONNEES, "preferences.json")
-        self._valeurs = {"widget": True, "widget_devant": True, "version": None}
+        self._valeurs = {"epingle": False, "position": None, "chiffres": False, "version": None}
         try:
             with open(self._fichier, encoding="utf-8") as f:
                 self._valeurs.update(json.load(f))
@@ -110,21 +112,24 @@ class Pont:
         return self._v.entretien.mettre_corbeille(str(ident))
 
     def preferences(self):
-        return {"widget": self._v.prefs["widget"], "widget_devant": self._v.prefs["widget_devant"]}
+        return {"epingle": self._v.prefs["epingle"], "icone_visible": self._v.icone_visible()}
 
-    def afficher_widget(self, visible):
-        self._v.afficher_widget(bool(visible))
-        return self.preferences()
+    def epingler(self, actif):
+        self._v.epingler(bool(actif))
 
-    def widget_devant(self, devant):
-        self._v.placer_widget(bool(devant))
-        return self.preferences()
+    def menu(self):
+        self._v.menu()
+
+    def icone(self, nom):
+        """Nom et icône d'une application en cours, ou None."""
+        return self._v.icone(str(nom))
 
     def ouvrir(self, reservoir=None):
         self._v.ouvrir(reservoir if reservoir in RESERVOIRS else None)
 
     def version(self):
-        return {"version": VERSION, "vient_de_changer": self._v.vient_de_changer()}
+        return {"version": VERSION, "nouveau": NOUVEAU,
+                "vient_de_changer": self._v.vient_de_changer()}
 
     def mettre_a_jour(self):
         return self._v.maj.lancer()
@@ -139,6 +144,7 @@ class Vigie:
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:
             self.prefs["version"] = VERSION
+        self._discret = discret
         self._quitte = False
         self._barre = None
         pont = Pont(self)
@@ -151,7 +157,7 @@ class Vigie:
             "Widget Vigie", html=page("widget.html"), js_api=pont,
             width=WIDGET[0], height=WIDGET[1], min_size=WIDGET, resizable=False,
             frameless=True, easy_drag=True, transparent=True, focus=False,
-            on_top=self.prefs["widget_devant"], hidden=not self.prefs["widget"])
+            hidden=MAC or not self.prefs["epingle"])
 
         self.principale.events.closing += self._fermer_principale
         self.widget.events.closing += self._fermer_widget
@@ -164,51 +170,58 @@ class Vigie:
     # --- Fenêtres ---------------------------------------------------------
 
     def _fermer_principale(self):
-        """Fermer la fenêtre laisse la barre des menus et le widget actifs."""
+        """Fermer la fenêtre laisse Vigie dans la barre des menus."""
         if self._quitte or not MAC:
             return True
         self.principale.hide()
+        self._sur_le_fil(self._barre.dock, False)
         return False
 
     def _fermer_widget(self):
         if self._quitte or not MAC:
             return True
-        self.afficher_widget(False)
+        self.epingler(False)
         return False
 
+    @staticmethod
+    def _sur_le_fil(fonction, *args):
+        from PyObjCTools import AppHelper
+        AppHelper.callAfter(fonction, *args)
+
     def ouvrir(self, reservoir=None):
+        if MAC:
+            self._sur_le_fil(self._barre.dock, True)
         self.principale.show()
+        if MAC:
+            self._sur_le_fil(self._barre.panneau.fermer)
+            # Une fenêtre réduite dans le Dock ne revient pas d'elle-même.
+            self._sur_le_fil(self.principale.native.deminiaturize_, None)
         if reservoir:
             self.principale.evaluate_js("montrerBac(%s)" % json.dumps(reservoir))
-        if MAC:
-            from PyObjCTools import AppHelper
-            # Une fenêtre réduite dans le Dock ne revient pas d'elle-même.
-            AppHelper.callAfter(self.principale.native.deminiaturize_, None)
 
-    def afficher_widget(self, visible):
-        self.prefs["widget"] = visible
+    def epingler(self, actif):
+        """Garde le panneau à l'écran, ou le range dans la barre des menus."""
+        self.prefs["epingle"] = actif
         if MAC:
-            # orderFrontRegardless n'active pas l'app : le widget ne vole pas le focus.
-            from PyObjCTools import AppHelper
-            n = self.widget.native
-            AppHelper.callAfter(n.orderFrontRegardless if visible else lambda: n.orderOut_(None))
-        elif visible:
+            self._sur_le_fil(self._barre.epingler, actif)
+        elif actif:
             self.widget.show()
         else:
             self.widget.hide()
-        if self._barre:
-            self._barre.actualiser()
 
-    def placer_widget(self, devant):
-        self.prefs["widget_devant"] = devant
+    def menu(self):
         if MAC:
-            from vigie import barre
-            from PyObjCTools import AppHelper
-            AppHelper.callAfter(barre.niveau_widget, self.widget.native, devant)
-        else:
-            self.widget.on_top = devant
-        if self._barre:
-            self._barre.actualiser()
+            self._sur_le_fil(self._barre.montrer_menu, True)
+
+    def icone_visible(self):
+        return self._barre.vue if self._barre else None
+
+    def icone(self, nom):
+        dossier = self.collecteur.dossier_application(nom)
+        if not (MAC and dossier):
+            return None
+        from vigie import barre
+        return barre.fiche_application(dossier)
 
     def quitter(self):
         self._quitte = True
@@ -239,7 +252,7 @@ class Vigie:
     def lancer(self):
         if MAC:
             from vigie import barre
-            self._barre = barre.installer(self)
+            self._barre = barre.installer(self, self._discret)
         self.collecteur.demarrer()
         webview.start(icon=os.path.join(ICI, "ui", "icone.png"), localization=MENUS)
 

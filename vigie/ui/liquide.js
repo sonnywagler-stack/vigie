@@ -20,7 +20,7 @@ void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*
 const PIXELS = `#version 300 es
 precision highp float;
 out vec4 sortie;
-uniform vec2 R; uniform float D, T, Z, H;
+uniform vec2 R; uniform float D, T, Z, H, E;   // E : opacité du verre vide
 uniform vec4 B[${MAX_BACS}];      // x, y, largeur, hauteur
 uniform vec3 Q[${MAX_BACS}];      // agitation, opacité, arrondi
 uniform vec3 C1[${MAX_BACS}], C2[${MAX_BACS}], C3[${MAX_BACS}];
@@ -36,7 +36,7 @@ float boite(vec2 p, vec4 b, float r){
 float fondre(float a, float b, float k){ float h=max(k-abs(a-b),0.)/k; return min(a,b)-h*h*k*.25; }
 float lire(int i, int c){ return texelFetch(S, ivec2(clamp(c,0,${COLS - 1}),i), 0).r; }
 
-vec3 bac(int i, vec2 p){
+vec4 bac(int i, vec2 p){
   vec4 b=B[i];
   float x=(p.x-b.x)/b.z*float(${COLS})-.5, k=floor(x), f=x-k; int e=int(k);
   float a0=lire(i,e-1), a1=lire(i,e), a2=lire(i,e+1), a3=lire(i,e+2);
@@ -59,7 +59,7 @@ vec3 bac(int i, vec2 p){
   float flot=.5+.5*sin(q.x*1.6+q.y);
 
   float bas=b.y+b.w-p.y, haut=(p.y-b.y)/b.w;
-  vec3 vide=C1[i]*.26+C2[i]*.05*(1.-haut);
+  vec3 vide=E<1.?C2[i]:C1[i]*.26+C2[i]*.05*(1.-haut);
   float prof=max(max(p.y-(b.y+b.w-h),-dg),0.);
   vec3 eau=mix(C3[i],C2[i],smoothstep(0.,60.+70.*flot,prof));
   eau=mix(eau,C1[i]*1.3,smoothstep(60.,460.,prof)*.8);
@@ -74,8 +74,9 @@ vec3 bac(int i, vec2 p){
 
   vec3 c=mix(vide,eau,clamp(.5-d*D,0.,1.));
   c=mix(c,goutte,clamp(.5-dg*D,0.,1.));
+  float plein=max(clamp(.5-d*D,0.,1.),clamp(.5-dg*D,0.,1.));
   c+=C3[i]*(exp(-abs(d)*.6)*.5*smoothstep(-1.,3.,dg)*(.35+.65*smoothstep(Z*.5,Z,bas))+.16*exp(-max(d,0.)/24.)*step(0.,d));
-  return c;
+  return vec4(min(c,1.),mix(E,1.,plein));
 }
 
 void main(){
@@ -87,7 +88,7 @@ void main(){
     if(d>H) continue;
     float a=Q[i].y*clamp(.5-d*D,0.,1.);
     c.rgb+=C2[i]*Q[i].y*.20*exp(-max(d,0.)/(H*.45))*smoothstep(H,H*.3,d)*(1.-a);   // halo autour du verre
-    if(a>0.) c=vec4(min(bac(i,p),1.)*a,a)+c*(1.-a);
+    if(a>0.){ vec4 v=bac(i,p); a*=v.a; c=vec4(v.rgb*a,a)+c*(1.-a); }
   }
   sortie=c;
 }`;
@@ -106,10 +107,11 @@ function ressort(o, cible, dt, raideur = 130, amorti = 19) {
 
 class Liquide {
   // `repos` et `calme` : images par seconde sans interaction, selon que le liquide bouge ou non.
+  // `vide` : opacité du verre au-dessus du liquide.
   // `marge` : débord du canevas autour des réservoirs, pour laisser passer le halo.
-  constructor(canevas, { bacs, zone = 150, marge = 0, nettete = 1.5, repos = 30, calme = repos, arrondi = 26 }) {
+  constructor(canevas, { bacs, zone = 150, marge = 0, nettete = 1.5, repos = 30, calme = repos, arrondi = 26, vide = 1 }) {
     this.canevas = canevas;
-    this.zone = zone; this.marge = marge; this.nettete = nettete; this.repos = repos; this.calme = calme; this.elan = 0;
+    this.zone = zone; this.marge = marge; this.nettete = nettete; this.repos = repos; this.calme = calme; this.vide = vide; this.elan = 0;
     this.bacs = bacs.map((cle) => ({
       cle, x: 0, y: 0, l: 0, h: 0, opacite: 1, arrondi, agitation: 1.2, profil: () => 0,
       surface: new Float32Array(COLS), vitesse: new Float32Array(COLS), zoneGouttes: null,
@@ -151,7 +153,7 @@ class Liquide {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); return null; }
     gl.useProgram(prog);
-    this.u = Object.fromEntries(["R", "D", "T", "Z", "H", "B", "Q", "C1", "C2", "C3", "S", "G", "N", "M"].map((n) => [n, gl.getUniformLocation(prog, n)]));
+    this.u = Object.fromEntries(["R", "D", "T", "Z", "H", "E", "B", "Q", "C1", "C2", "C3", "S", "G", "N", "M"].map((n) => [n, gl.getUniformLocation(prog, n)]));
     gl.bindVertexArray(gl.createVertexArray());
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
@@ -310,7 +312,7 @@ class Liquide {
     this.bacs.forEach((b, i) => { for (let j = 0; j < COLS; j++) this.tampon[i * COLS + j] = b.surface[j] * b.h; });
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, COLS, MAX_BACS, 0, gl.RED, gl.FLOAT, this.tampon);
     const g = this.gouttes.filter((x) => x.r > .5).slice(0, MAX_GOUTTES), u = this.u;
-    gl.uniform2f(u.R, L, H); gl.uniform1f(u.D, D); gl.uniform1f(u.T, this.temps); gl.uniform1f(u.Z, this.zone); gl.uniform1f(u.H, Math.max(1, m));
+    gl.uniform2f(u.R, L, H); gl.uniform1f(u.D, D); gl.uniform1f(u.T, this.temps); gl.uniform1f(u.Z, this.zone); gl.uniform1f(u.H, Math.max(1, m)); gl.uniform1f(u.E, this.vide);
     const plein = (n, v) => { const t = new Float32Array(n); t.set(v); return t; };
     gl.uniform4fv(u.B, plein(4 * MAX_BACS, this.bacs.flatMap((b) => [b.x + m, b.y + m, b.l, b.h])));
     gl.uniform3fv(u.Q, plein(3 * MAX_BACS, this.bacs.flatMap((b) => [immobile.matches ? 0 : b.agitation, b.opacite, b.arrondi])));
