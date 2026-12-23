@@ -40,38 +40,43 @@ def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None):
     """Taille réelle d'un dossier. Renvoie (octets, dossiers illisibles)."""
     vus = set() if vus is None else vus
     total, illisibles = 0, 0
+    try:
+        appareil = os.stat(racine).st_dev
+    except OSError:
+        return 0, 1
     pile = [(racine, False)]
     while pile:
         dossier, dans_paquet = pile.pop()
         if progression:
             progression(dossier)
+        # macOS peut refuser un dossier à l'ouverture, mais aussi en pleine lecture.
         try:
-            entrees = os.scandir(dossier)
+            with os.scandir(dossier) as entrees:
+                for e in entrees:
+                    try:
+                        infos = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if getattr(infos, "st_flags", 0) & SF_DATALESS or e.path in ignorer:
+                        continue
+                    if infos.st_dev != appareil:  # autre disque ou appareil monté ici
+                        continue
+                    if stat.S_ISDIR(infos.st_mode):
+                        paquet = dans_paquet or e.name.lower().endswith(PAQUETS)
+                        pile.append((e.path, paquet or e.name.startswith(".")))
+                        continue
+                    if infos.st_nlink > 1:  # lien physique : ne compter qu'une fois
+                        cle = (infos.st_dev, infos.st_ino)
+                        if cle in vus:
+                            continue
+                        vus.add(cle)
+                    place = _place(infos)
+                    total += place
+                    if (gros is not None and place >= GROS_FICHIER and not dans_paquet
+                            and stat.S_ISREG(infos.st_mode)):
+                        gros.append((place, e.path, infos.st_mtime))
         except OSError:
             illisibles += 1
-            continue
-        with entrees:
-            for e in entrees:
-                try:
-                    infos = e.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if getattr(infos, "st_flags", 0) & SF_DATALESS or e.path in ignorer:
-                    continue
-                if stat.S_ISDIR(infos.st_mode):
-                    paquet = dans_paquet or e.name.lower().endswith(PAQUETS)
-                    pile.append((e.path, paquet or e.name.startswith(".")))
-                    continue
-                if infos.st_nlink > 1:  # lien physique : ne compter qu'une fois
-                    cle = (infos.st_dev, infos.st_ino)
-                    if cle in vus:
-                        continue
-                    vus.add(cle)
-                place = _place(infos)
-                total += place
-                if (gros is not None and place >= GROS_FICHIER and not dans_paquet
-                        and stat.S_ISREG(infos.st_mode)):
-                    gros.append((place, e.path, infos.st_mtime))
     return total, illisibles
 
 
@@ -243,7 +248,11 @@ class Entretien:
             except OSError:
                 echecs.append(chemin)
             return len(echecs)
-        for nom in os.listdir(chemin):
+        try:
+            noms = os.listdir(chemin)
+        except OSError:
+            return 1
+        for nom in noms:
             enfant = os.path.join(chemin, nom)
             try:
                 if os.path.isdir(enfant) and not os.path.islink(enfant):
@@ -285,9 +294,10 @@ class Entretien:
 
     def _analyser(self, utilise):
         # Les conteneurs d'apps et iCloud déclencheraient des demandes d'accès en série.
+        # DeviceFS montre les fichiers des iPhone reliés à Xcode, pas ceux du Mac.
         ignorer = {self._dans("Library", *p) for p in (
             ("Containers",), ("Group Containers",), ("Mobile Documents",), ("CloudStorage",),
-            ("Daemon Containers",))}
+            ("Daemon Containers",), ("Developer", "CoreDevice", "DeviceFS"))}
         lieux = [("Applications", self._applications, False)]
         lieux += [(titre, self._dans(nom), True) for titre, nom in (
             ("Bureau", "Desktop"), ("Documents", "Documents"),

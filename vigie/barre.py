@@ -99,6 +99,18 @@ class BarreMenus(AppKit.NSObject):
         AppKit.NSApp.terminate_(None)
 
 
+def ramener(fenetre):
+    """Replace à l'écran une fenêtre qui en dépasse, après un changement d'écran par exemple."""
+    zone = (fenetre.screen() or AppKit.NSScreen.mainScreen()).visibleFrame()
+    cadre = fenetre.frame()
+
+    def borner(position, taille, debut, longueur):
+        return max(debut, min(position, debut + longueur - taille))
+    fenetre.setFrameOrigin_(Foundation.NSMakePoint(
+        borner(cadre.origin.x, cadre.size.width, zone.origin.x, zone.size.width),
+        borner(cadre.origin.y, cadre.size.height, zone.origin.y, zone.size.height)))
+
+
 def _preparer_widget():
     n = _vigie.widget.native
     niveau_widget(n, _vigie.prefs["widget_devant"])
@@ -134,6 +146,7 @@ def _preparer_widget():
         n.setFrameOrigin_(Foundation.NSMakePoint(
             zone.origin.x + zone.size.width - cadre.size.width - 20,
             zone.origin.y + zone.size.height - cadre.size.height - 20))
+    ramener(n)
     n.setFrameAutosaveName_(nom)  # macOS retient ensuite la position
 
 

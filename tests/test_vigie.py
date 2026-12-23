@@ -2,6 +2,7 @@
 
 import os
 import plistlib
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -154,6 +155,59 @@ class Nettoyage(unittest.TestCase):
         self.assertEqual([f["nom"] for f in r["fichiers"]], ["film.mov"])
         images = next(d for d in r["dossiers"] if d["nom"] == "Images")
         self.assertGreaterEqual(images["octets"], 400000)
+
+
+    def analyser(self):
+        self.e.analyser(10 ** 12)
+        while self.e.etat_analyse()["etat"] == "en_cours":
+            time.sleep(0.01)
+        return self.e.etat_analyse()
+
+    def test_dossier_qui_casse_en_cours_de_lecture(self):
+        """Un iPhone relié à Xcode ouvre ses dossiers, puis refuse de les lire."""
+        octets(self.chemin("Library", "avant", "a"), 50000)
+        octets(self.chemin("Library", "telephone", "b"), 50000)
+        octets(self.chemin("Library", "zapres", "c"), 50000)
+        ouvrir = os.scandir
+
+        class Casse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def __iter__(self):
+                raise OSError(22, "Invalid argument")
+
+        with mock.patch.object(os, "scandir", lambda d: (
+                Casse() if str(d).endswith("telephone") else ouvrir(d))):
+            r = self.analyser()
+        self.assertEqual(r["etat"], "fini", r)
+        self.assertEqual(r["illisibles"], 1)
+        self.assertGreaterEqual(r["dossiers"][0]["octets"], 100000)
+
+    @unittest.skipUnless(sys.platform == "darwin", "demande une image disque")
+    def test_ignore_un_autre_volume(self):
+        """Ce qui est monté dans un dossier n'occupe pas le disque du Mac."""
+        point = self.chemin("Library", "appareil")
+        os.makedirs(point)
+        octets(self.chemin("Library", "a"), 50000)
+        image = self.chemin("image.dmg")
+        subprocess.run(["hdiutil", "create", "-quiet", "-size", "20m", "-fs", "HFS+",
+                        "-volname", "Essai", image], check=True)
+        subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", point, image],
+                       check=True)
+        try:
+            octets(os.path.join(point, "gros"), 5000000)
+            r = self.analyser()
+        finally:
+            subprocess.run(["hdiutil", "detach", "-quiet", "-force", point])
+        self.assertLess(r["dossiers"][0]["octets"], 1000000)
+
+    def test_dossier_de_caches_illisible(self):
+        with mock.patch.object(os, "listdir", side_effect=PermissionError(1, "refus")):
+            self.assertEqual(self.e._vider(self.chemin()), 1)
 
 
 class MiseAJour(unittest.TestCase):

@@ -14,7 +14,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import AppKit  # noqa: E402
 from PyObjCTools import AppHelper  # noqa: E402
-from vigie import app, mesures  # noqa: E402
+from vigie import app, barre, mesures, nettoyage  # noqa: E402
 
 # Garde les erreurs des pages, invisibles autrement.
 page = app.page
@@ -128,6 +128,14 @@ def essai():
     verifier("le widget ouvre un réservoir", attendre(lambda: js("ouvert") == "cpu", 5))
     verifier("applications listées", attendre(
         lambda: js("document.querySelectorAll('#procs-cpu li').length") == 8, 5))
+    def deborder():
+        z = AppKit.NSScreen.mainScreen().frame()
+        w.setFrameOrigin_((z.origin.x + z.size.width - 224, w.frame().origin.y))
+        barre.ramener(w)
+    AppHelper.callAfter(deborder)
+    z = AppKit.NSScreen.mainScreen().visibleFrame()
+    verifier("widget ramené à l'écran", attendre(lambda: abs(
+        w.frame().origin.x + w.frame().size.width - z.origin.x - z.size.width) < 1, 5))
     consommation("fenêtre et widget")
     AppHelper.callAfter(p.performClose_, None)
     consommation("widget seul")
@@ -143,6 +151,22 @@ def essai():
     print(json.dumps(r, ensure_ascii=False)[:1500])
     js("document.querySelector('#t-stockage').click()")
     verifier("espace libre affiché", attendre(lambda: "libres" in texte("#st-titre"), 5))
+
+    # L'analyse complète, par son bouton, sur les vrais dossiers de ce Mac.
+    debut = time.time()
+    js("document.querySelector('#analyser').click()")
+    verifier("analyse terminée", attendre(lambda: texte("#analyser") == "Relancer l'analyse", 200))
+    r = v.entretien.etat_analyse()
+    print("analyse en %d s :" % (time.time() - debut), texte("#st-note"),
+          [(d["nom"], round(d["octets"] / 1e9, 1)) for d in r.get("dossiers", [])],
+          "reste", round(r.get("reste", 0) / 1e9, 1))
+    verifier("analyse sans erreur", r["etat"], "fini")
+    dossier = os.path.expanduser("~/Library")
+    du = int(subprocess.run(["du", "-skx", dossier], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL).stdout.split()[0]) * 1024
+    vigie = nettoyage.parcourir(dossier)[0]
+    verifier("même total que du (%.2f et %.2f Go)" % (vigie / 1e9, du / 1e9),
+             abs(vigie - du) < 0.03 * du)
 
 
 def fil():
