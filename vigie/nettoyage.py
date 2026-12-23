@@ -1,0 +1,349 @@
+"""Analyse du stockage et nettoyage.
+
+Règles de sécurité :
+- seuls les emplacements listés ici peuvent être vidés, jamais un chemin reçu
+  de l'interface (elle ne manipule que des identifiants issus de l'analyse) ;
+- les liens symboliques ne sont jamais suivis ;
+- les fichiers personnels ne sont jamais supprimés : au mieux, mis à la corbeille.
+"""
+
+import heapq
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+MAC = sys.platform == "darwin"
+SF_DATALESS = 0x40000000  # fichier iCloud non téléchargé
+GROS_FICHIER = 200 * 1000 * 1000
+AGE_JOURNAUX = 7 * 86400
+
+# Caches sensibles ou longs à reconstituer : on n'y touche pas.
+CACHES_EXCLUS = ("com.apple.", "cloudkit", "familycircle", "geoservices", "passkit",
+                 "ms-playwright", "cypress", "vigie", "org.python.python")
+CACHES_DEV = ("Homebrew", "pip", "Yarn", "pnpm", "go-build", "CocoaPods", "typescript")
+
+# Dossiers qui sont en réalité un seul document : ne jamais en extraire un fichier.
+PAQUETS = (".photoslibrary", ".app", ".musiclibrary", ".tvlibrary", ".fcpbundle",
+           ".imovielibrary", ".sparsebundle", ".logicx", ".band", ".bundle", ".framework",
+           ".aplibrary", ".pkg", ".xcodeproj", ".utm", ".pvm", ".vmwarevm")
+
+
+def _place(infos):
+    return getattr(infos, "st_blocks", 0) * 512
+
+
+def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None):
+    """Taille réelle d'un dossier. Renvoie (octets, dossiers illisibles)."""
+    vus = set() if vus is None else vus
+    total, illisibles = 0, 0
+    pile = [(racine, False)]
+    while pile:
+        dossier, dans_paquet = pile.pop()
+        if progression:
+            progression(dossier)
+        try:
+            entrees = os.scandir(dossier)
+        except OSError:
+            illisibles += 1
+            continue
+        with entrees:
+            for e in entrees:
+                try:
+                    infos = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if getattr(infos, "st_flags", 0) & SF_DATALESS or e.path in ignorer:
+                    continue
+                if stat.S_ISDIR(infos.st_mode):
+                    paquet = dans_paquet or e.name.lower().endswith(PAQUETS)
+                    pile.append((e.path, paquet or e.name.startswith(".")))
+                    continue
+                if infos.st_nlink > 1:  # lien physique : ne compter qu'une fois
+                    cle = (infos.st_dev, infos.st_ino)
+                    if cle in vus:
+                        continue
+                    vus.add(cle)
+                place = _place(infos)
+                total += place
+                if (gros is not None and place >= GROS_FICHIER and not dans_paquet
+                        and stat.S_ISREG(infos.st_mode)):
+                    gros.append((place, e.path, infos.st_mtime))
+    return total, illisibles
+
+
+def taille(chemin):
+    try:
+        infos = os.lstat(chemin)
+    except OSError:
+        return 0
+    if stat.S_ISDIR(infos.st_mode):
+        return parcourir(chemin)[0]
+    return _place(infos)
+
+
+def applications_ouvertes():
+    """Noms sous lesquels les apps en cours peuvent ranger leurs caches."""
+    if not MAC:
+        return set()
+    from AppKit import NSWorkspace
+    noms = set()
+    for app in NSWorkspace.sharedWorkspace().runningApplications():
+        ident = (app.bundleIdentifier() or "").lower()
+        if ident:
+            noms.add(ident)
+            morceaux = ident.split(".")
+            if len(morceaux) >= 3 and morceaux[1] != "apple":
+                noms.add(morceaux[1])  # com.google.Chrome range ses caches dans « Google »
+        if app.localizedName():
+            noms.add(app.localizedName().lower())
+    return noms
+
+
+class Entretien:
+    def __init__(self, maison=None, applications="/Applications"):
+        self._applications = applications
+        self._maison = maison or os.path.expanduser("~")
+        self._verrou = threading.Lock()
+        self._cibles = {}
+        self._fichiers = {}
+        self._analyse = {"etat": "vide"}
+
+    def _dans(self, *morceaux):
+        return os.path.join(self._maison, *morceaux)
+
+    # --- Nettoyage --------------------------------------------------------
+
+    def scanner(self):
+        """Cherche ce qui peut être supprimé sans perte."""
+        ouvertes = applications_ouvertes()
+        cibles, categories = {}, []
+
+        def ajouter(cle, titre, detail, elements, precoche=True):
+            liste = []
+            for nom, chemin, genre in elements:
+                octets = self._taille_cible(chemin, genre)
+                if octets < 100 * 1000:
+                    continue
+                ident = "c%d" % len(cibles)
+                cibles[ident] = (chemin, genre)
+                liste.append({"id": ident, "nom": nom, "octets": octets})
+            liste.sort(key=lambda x: -x["octets"])
+            categories.append({"cle": cle, "titre": titre, "detail": detail,
+                               "elements": liste, "precoche": precoche,
+                               "octets": sum(x["octets"] for x in liste)})
+
+        racine = self._dans("Library", "Caches")
+        caches, laisses = [], []
+        for nom in self._enfants(racine):
+            bas = nom.lower()
+            if bas.startswith(CACHES_EXCLUS) or nom in CACHES_DEV:
+                continue
+            if bas in ouvertes:
+                laisses.append(nom)
+                continue
+            caches.append((nom, os.path.join(racine, nom), "dossier"))
+        ajouter("caches", "Caches des applications",
+                "Copies temporaires que les applications recréent au besoin.", caches)
+
+        journaux = self._dans("Library", "Logs")
+        ajouter("journaux", "Journaux de plus de 7 jours",
+                "Comptes rendus techniques, utiles seulement en cas de panne récente.",
+                [(n, os.path.join(journaux, n), "journal") for n in self._enfants(journaux)])
+
+        dev = [(n, os.path.join(racine, n), "dossier") for n in CACHES_DEV]
+        dev += [("npm", self._dans(".npm", "_cacache"), "dossier"),
+                ("Xcode DerivedData",
+                 self._dans("Library", "Developer", "Xcode", "DerivedData"), "dossier")]
+        ajouter("dev", "Caches de développement",
+                "Seront retéléchargés ou recompilés à la prochaine utilisation.",
+                [d for d in dev if os.path.isdir(d[1])], precoche=False)
+
+        corbeille = self._corbeille()
+        with self._verrou:
+            self._cibles = cibles
+        return {"categories": categories, "corbeille": corbeille, "ignores": sorted(laisses)}
+
+    @staticmethod
+    def _enfants(dossier):
+        try:
+            return sorted(n for n in os.listdir(dossier) if not n.startswith("."))
+        except OSError:
+            return []
+
+    def _corbeille(self):
+        chemin = self._dans(".Trash")
+        try:
+            vide = not [n for n in os.listdir(chemin) if n != ".DS_Store"]
+        except PermissionError:
+            return {"lisible": False, "octets": None, "vide": False}
+        except OSError:
+            return {"lisible": True, "octets": 0, "vide": True}
+        return {"lisible": True, "octets": 0 if vide else taille(chemin), "vide": vide}
+
+    def _anciens(self, chemin):
+        """Fichiers journaux non modifiés depuis 7 jours."""
+        limite = time.time() - AGE_JOURNAUX
+        if os.path.islink(chemin):
+            return
+        if os.path.isfile(chemin):
+            if os.lstat(chemin).st_mtime < limite:
+                yield chemin
+            return
+        for dossier, _, fichiers in os.walk(chemin, followlinks=False):
+            for nom in fichiers:
+                f = os.path.join(dossier, nom)
+                try:
+                    infos = os.lstat(f)
+                except OSError:
+                    continue
+                if stat.S_ISREG(infos.st_mode) and infos.st_mtime < limite:
+                    yield f
+
+    def _taille_cible(self, chemin, genre):
+        if os.path.islink(chemin):
+            return 0
+        if genre == "journal":
+            return sum(taille(f) for f in self._anciens(chemin))
+        return taille(chemin)
+
+    def nettoyer(self, identifiants):
+        """Supprime définitivement les éléments choisis parmi ceux du dernier scan."""
+        with self._verrou:
+            choisis = [self._cibles.pop(i) for i in identifiants if i in self._cibles]
+        # Une app a pu être ouverte entre le scan et le clic.
+        ouvertes = applications_ouvertes()
+        libere, echecs = 0, 0
+        for chemin, genre in choisis:
+            if os.path.islink(chemin) or os.path.basename(chemin).lower() in ouvertes:
+                echecs += 1
+                continue
+            avant = self._taille_cible(chemin, genre)
+            if genre == "journal":
+                for f in list(self._anciens(chemin)):
+                    try:
+                        os.unlink(f)
+                    except OSError:
+                        echecs += 1
+            else:
+                echecs += self._vider(chemin)
+            libere += max(0, avant - self._taille_cible(chemin, genre))
+        return {"libere": libere, "echecs": echecs}
+
+    @staticmethod
+    def _vider(chemin):
+        """Vide un dossier en le conservant. Renvoie le nombre d'échecs."""
+        echecs = []
+        if not os.path.isdir(chemin):
+            try:
+                os.unlink(chemin)
+            except OSError:
+                echecs.append(chemin)
+            return len(echecs)
+        for nom in os.listdir(chemin):
+            enfant = os.path.join(chemin, nom)
+            try:
+                if os.path.isdir(enfant) and not os.path.islink(enfant):
+                    shutil.rmtree(enfant, onerror=lambda f, c, e: echecs.append(c))
+                else:
+                    os.unlink(enfant)
+            except OSError:
+                echecs.append(enfant)
+        return len(echecs)
+
+    def vider_corbeille(self):
+        """Passe par le Finder, qui gère les volumes externes et les fichiers verrouillés."""
+        if not MAC:
+            return {"ok": False, "message": "Disponible uniquement sur macOS."}
+        r = subprocess.run(
+            ["osascript", "-e", 'tell application "Finder" to empty trash'],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode == 0:
+            return {"ok": True, "message": "Corbeille vidée."}
+        erreur = r.stderr.decode("utf-8", "replace")
+        if "-1743" in erreur:
+            return {"ok": False, "message": "Autorisez Vigie à contrôler le Finder dans Réglages "
+                    "Système, Confidentialité et sécurité, Automatisation."}
+        return {"ok": False, "message": "Le Finder n'a pas vidé la corbeille. Elle est peut-être "
+                "déjà vide, ou un fichier est en cours d'utilisation."}
+
+    # --- Analyse du stockage ----------------------------------------------
+
+    def analyser(self, utilise):
+        with self._verrou:
+            if self._analyse["etat"] == "en_cours":
+                return
+            self._analyse = {"etat": "en_cours", "dossier": "", "debut": time.time()}
+        threading.Thread(target=self._analyser, args=(utilise,), daemon=True).start()
+
+    def etat_analyse(self):
+        with self._verrou:
+            return dict(self._analyse)
+
+    def _analyser(self, utilise):
+        # Les conteneurs d'apps et iCloud déclencheraient des demandes d'accès en série.
+        ignorer = {self._dans("Library", *p) for p in (
+            ("Containers",), ("Group Containers",), ("Mobile Documents",), ("CloudStorage",),
+            ("Daemon Containers",))}
+        lieux = [("Applications", self._applications, False)]
+        lieux += [(titre, self._dans(nom), True) for titre, nom in (
+            ("Bureau", "Desktop"), ("Documents", "Documents"),
+            ("Téléchargements", "Downloads"), ("Vidéos", "Movies"),
+            ("Musique", "Music"), ("Images", "Pictures"))]
+        lieux.append(("Données des applications", self._dans("Library"), False))
+
+        vus, gros, dossiers, illisibles = set(), [], [], 0
+        try:
+            for titre, chemin, chercher in lieux:
+                if not os.path.isdir(chemin):
+                    continue
+
+                def progression(_, titre=titre):
+                    self._analyse["dossier"] = titre
+                octets, rates = parcourir(chemin, vus, gros if chercher else None,
+                                          ignorer, progression)
+                illisibles += rates
+                dossiers.append({"nom": titre, "octets": octets,
+                                 "bloque": octets == 0 and rates > 0})
+            dossiers.sort(key=lambda d: -d["octets"])
+            reste = max(0, utilise - sum(d["octets"] for d in dossiers))
+            fichiers, table = [], {}
+            for i, (octets, chemin, date) in enumerate(heapq.nlargest(25, gros)):
+                ident = "f%d" % i
+                table[ident] = chemin
+                fichiers.append({
+                    "id": ident, "nom": os.path.basename(chemin), "octets": octets, "date": date,
+                    "lieu": os.path.dirname(chemin).replace(self._maison, "~", 1)})
+            resultat = {"etat": "fini", "dossiers": dossiers, "reste": reste,
+                        "fichiers": fichiers, "illisibles": illisibles}
+        except Exception as e:
+            table, resultat = {}, {"etat": "erreur", "message": str(e)}
+        with self._verrou:
+            self._fichiers, self._analyse = table, resultat
+
+    def montrer(self, ident):
+        chemin = self._fichiers.get(ident)
+        if chemin and os.path.exists(chemin) and MAC:
+            subprocess.run(["open", "-R", chemin])
+            return True
+        return False
+
+    def mettre_corbeille(self, ident):
+        chemin = self._fichiers.get(ident)
+        if not chemin or not os.path.isfile(chemin) or os.path.islink(chemin):
+            return {"ok": False, "message": "Ce fichier n'est plus à cet endroit."}
+        if not MAC:
+            return {"ok": False, "message": "Disponible uniquement sur macOS."}
+        from Foundation import NSFileManager, NSURL
+        ok, _, erreur = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+            NSURL.fileURLWithPath_(chemin), None, None)
+        if not ok:
+            return {"ok": False, "message": str(erreur.localizedDescription())}
+        with self._verrou:
+            self._fichiers.pop(ident, None)
+            self._analyse["fichiers"] = [
+                f for f in self._analyse.get("fichiers", []) if f["id"] != ident]
+        return {"ok": True, "message": "Fichier placé dans la corbeille."}

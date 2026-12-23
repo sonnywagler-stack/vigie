@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Vigie</title>
+<link rel="stylesheet" href="commun.css">
+<link rel="stylesheet" href="principal.css">
+<header class="tete">
+  <nav role="tablist" aria-label="Sections">
+    <i class="glisseur" aria-hidden="true"></i>
+    <button role="tab" id="t-direct" aria-controls="direct" aria-selected="true">En direct</button>
+    <button role="tab" id="t-stockage" aria-controls="stockage" aria-selected="false">Stockage</button>
+    <button role="tab" id="t-nettoyage" aria-controls="nettoyage" aria-selected="false">Nettoyage</button>
+    <button role="tab" id="t-machine" aria-controls="machine" aria-selected="false">Ce Mac</button>
+  </nav>
+  <div class="outils">
+    <label class="bascule"><input type="checkbox" role="switch" id="voir-widget"><i aria-hidden="true"></i>Widget</label>
+    <button class="discret" id="maj">Mettre à jour</button>
+  </div>
+</header>
+
+<div class="verdict" role="status">
+  <svg class="voyant" viewBox="0 0 18 18" aria-hidden="true"></svg>
+  <h1>Lecture en cours…</h1><p></p>
+</div>
+
+<main id="scene">
+  <canvas id="eau" aria-hidden="true"></canvas>
+  <div id="direct" role="tabpanel" aria-labelledby="t-direct">
+    <article class="bac" data-cle="cpu">
+      <button class="prise" aria-expanded="false" aria-label="Processeur"></button>
+      <div class="texte"><b class="chiffre" id="cpu-total">–</b><span class="nom">Processeur</span><span class="sous" id="cpu-detail"></span></div>
+      <div class="detail"><h2>Applications les plus actives</h2><ol id="procs-cpu"></ol><p class="aide" id="cpu-coeurs"></p></div>
+    </article>
+    <article class="bac" data-cle="ram">
+      <button class="prise" aria-expanded="false" aria-label="Mémoire"></button>
+      <div class="texte"><b class="chiffre" id="ram-total">–</b><span class="nom">Mémoire</span><span class="sous" id="ram-detail"></span></div>
+      <div class="detail"><h2>Répartition</h2><div class="parts" id="ram-parts" role="img"></div><ul class="legende" id="ram-legende"></ul><h2>Plus gros occupants</h2><ol id="procs-ram"></ol></div>
+    </article>
+    <article class="bac" data-cle="disque">
+      <button class="prise" aria-expanded="false" aria-label="Stockage"></button>
+      <div class="texte"><b class="chiffre" id="disque-total">–</b><span class="nom">Stockage</span><span class="sous" id="disque-detail"></span></div>
+      <div class="detail"><h2>Disque</h2><ul class="legende" id="disque-legende"></ul><button class="principal" id="vers-stockage">Voir ce qui prend de la place</button></div>
+    </article>
+    <article class="bac" data-cle="batterie">
+      <button class="prise" aria-expanded="false" aria-label="Batterie"></button>
+      <div class="texte"><b class="chiffre" id="bat-total">–</b><span class="nom">Batterie</span><span class="sous" id="bat-detail"></span></div>
+      <div class="detail"><h2>Batterie</h2><ul class="legende" id="bat-legende"></ul></div>
+    </article>
+    <article class="bac" data-cle="net">
+      <div class="texte"><b class="chiffre" id="net-total">–</b><span class="nom">sélectionnés</span><span class="sous" id="net-sous"></span></div>
+    </article>
+  </div>
+  <div id="etiquettes" aria-hidden="true"></div>
+
+  <section class="page" id="stockage" role="tabpanel" aria-labelledby="t-stockage" hidden>
+    <div class="titre"><div><h2 class="grand" id="st-titre">Stockage</h2><p id="st-detail"></p></div><button class="principal" id="analyser">Analyser le stockage</button></div>
+    <p id="st-note">L'analyse mesure vos dossiers et repère les fichiers de plus de 200 Mo. macOS vous demandera l'accès au Bureau, aux Documents et aux Téléchargements. Rien n'est envoyé hors de ce Mac.</p>
+    <div id="st-resultat" hidden>
+      <h2>Par emplacement</h2>
+      <ul class="lieux" id="lieux"></ul>
+      <h2>Fichiers volumineux</h2>
+      <ul class="fichiers" id="fichiers"></ul>
+    </div>
+  </section>
+
+  <section class="page" id="nettoyage" role="tabpanel" aria-labelledby="t-nettoyage" hidden>
+    <div class="titre"><div><h2 class="grand" id="net-titre">Nettoyage</h2><p id="net-detail">Recherche des caches et journaux que macOS et vos applications savent recréer. Vos documents ne sont jamais concernés.</p></div><button class="principal" id="scanner">Rechercher</button></div>
+    <div id="categories"></div>
+  </section>
+
+  <section class="page" id="machine" role="tabpanel" aria-labelledby="t-machine" hidden>
+    <h2 class="grand" id="m-titre">Ce Mac</h2>
+    <dl id="fiche"></dl>
+  </section>
+</main>
+
+<footer id="temps" aria-label="Les deux dernières minutes">
+  <div class="cles"><span><i style="background:var(--t-cpu)"></i>Processeur <b id="h-cpu"></b></span><span><i style="background:var(--t-ram)"></i>Mémoire <b id="h-ram"></b></span><em id="h-quand">Glissez sur les courbes pour revenir en arrière</em></div>
+  <div class="cles"><span><i style="background:var(--t-recu)"></i>Reçu <b id="h-recu"></b></span><span><i style="background:var(--t-envoye)"></i>Envoyé <b id="h-envoye"></b></span></div>
+  <canvas id="courbes"></canvas>
+</footer>
+
+<div id="message" role="status"></div>
+<dialog id="confirmer"><h2></h2><p></p><div><button value="non">Annuler</button><button class="principal" value="oui"></button></div></dialog>
+<div id="bulle" hidden></div>
+<script src="commun.js"></script>
+<script src="liquide.js"></script>
+<script src="principal.js"></script>
+</html>

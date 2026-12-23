@@ -1,0 +1,218 @@
+"""Lancer avec : python3 -m unittest discover tests"""
+
+import os
+import plistlib
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from vigie import VERSION, maj, mesures, nettoyage  # noqa: E402
+
+VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               10000.
+Pages active:                            300000.
+Pages wired down:                        100000.
+Pages purgeable:                          20000.
+"Translation faults":                 987654321.
+File-backed pages:                       150000.
+Anonymous pages:                         320000.
+Pages occupied by compressor:             50000.
+"""
+
+
+def octets(chemin, taille, age_jours=0):
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    with open(chemin, "wb") as f:
+        f.write(os.urandom(taille))
+    date = time.time() - age_jours * 86400
+    os.utime(chemin, (date, date))
+
+
+class Lecture(unittest.TestCase):
+    def test_vm_stat(self):
+        r = mesures.lire_vm_stat(VM_STAT)
+        self.assertEqual(r["app"], 300000 * 16384)
+        self.assertEqual(r["utilisee"], 450000 * 16384)
+        self.assertEqual(r["cache"], 170000 * 16384)
+        self.assertIsNone(mesures.lire_vm_stat(""))
+
+    def test_batterie_en_decharge(self):
+        brut = plistlib.dumps([{"CycleCount": 87, "Temperature": 3050, "Voltage": 12000,
+                                "InstantAmperage": 2 ** 64 - 1000}])
+        r = mesures.lire_batterie(brut)
+        self.assertEqual(r, {"cycles": 87, "temperature": 30.5, "watts": -12.0})
+        self.assertEqual(mesures.lire_batterie(b""), {})
+
+    def test_gpu(self):
+        brut = plistlib.dumps([{"PerformanceStatistics": {"Device Utilization %": 37}}])
+        self.assertEqual(mesures.lire_gpu(brut), 37)
+        self.assertIsNone(mesures.lire_gpu(b"pas un plist"))
+
+    def test_ps_garde_les_noms_avec_espaces(self):
+        r = mesures.lire_ps("  PID  %CPU    RSS COMM\n 12  3.5 2048 Google Chrome Helper\n"
+                            " 13 40.0 1024 python3\n 14 99.0 10 ps\n")
+        self.assertEqual([p["nom"] for p in r["cpu"]], ["python3", "Google Chrome Helper"])
+        self.assertEqual(r["memoire"][0]["memoire"], 2048 * 1024)
+
+    def test_profil_absent(self):
+        self.assertEqual(mesures.lire_profil(b""), {})
+        self.assertIsNone(mesures.lire_profil(b"{}")["puce"])
+
+    def test_mesure_complete(self):
+        c = mesures.Collecteur()
+        c.mesurer()
+        m = c.mesurer()
+        self.assertGreater(m["ram"]["total"], 0)
+        self.assertTrue(0 < m["disque"]["pourcentage"] <= 100)
+        self.assertIn(m["verdict"]["niveau"], ("bon", "attention", "critique"))
+
+
+class Nettoyage(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.maison = os.path.realpath(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.e = nettoyage.Entretien(
+            self.maison, os.path.join(self.maison, "Applications"))
+
+    def chemin(self, *p):
+        return os.path.join(self.maison, *p)
+
+    def scanner(self):
+        r = self.e.scanner()
+        return r, {x["nom"]: x["id"] for c in r["categories"] for x in c["elements"]}
+
+    def test_supprime_seulement_ce_qui_est_choisi(self):
+        octets(self.chemin("Library/Caches/AppA/x"), 300000)
+        octets(self.chemin("Library/Caches/AppB/x"), 300000)
+        octets(self.chemin("Library/Caches/com.apple.Safari/x"), 300000)
+        octets(self.chemin("Documents/important.txt"), 300000)
+        _, ids = self.scanner()
+        self.assertEqual(set(ids), {"AppA", "AppB"})
+        r = self.e.nettoyer([ids["AppA"], "c999", "/etc/passwd"])
+        self.assertGreaterEqual(r["libere"], 300000)
+        self.assertEqual(os.listdir(self.chemin("Library/Caches/AppA")), [])
+        for reste in ("Library/Caches/AppB/x", "Library/Caches/com.apple.Safari/x",
+                      "Documents/important.txt"):
+            self.assertTrue(os.path.exists(self.chemin(reste)), reste)
+
+    def test_ne_suit_pas_les_liens(self):
+        octets(self.chemin("Documents/photos/a.jpg"), 300000)
+        octets(self.chemin("Library/Caches/AppA/x"), 300000)
+        os.symlink(self.chemin("Documents/photos"), self.chemin("Library/Caches/AppA/lien"))
+        os.symlink(self.chemin("Documents"), self.chemin("Library/Caches/Piege"))
+        _, ids = self.scanner()
+        self.assertNotIn("Piege", ids)
+        self.e.nettoyer(ids.values())
+        self.assertTrue(os.path.exists(self.chemin("Documents/photos/a.jpg")))
+
+    def test_cible_remplacee_par_un_lien_apres_le_scan(self):
+        octets(self.chemin("Library/Caches/AppA/x"), 300000)
+        octets(self.chemin("Documents/a"), 300000)
+        _, ids = self.scanner()
+        os.rename(self.chemin("Library/Caches/AppA"), self.chemin("ailleurs"))
+        os.symlink(self.chemin("Documents"), self.chemin("Library/Caches/AppA"))
+        self.assertEqual(self.e.nettoyer([ids["AppA"]])["echecs"], 1)
+        self.assertTrue(os.path.exists(self.chemin("Documents/a")))
+
+    def test_garde_les_journaux_recents(self):
+        octets(self.chemin("Library/Logs/App/vieux.log"), 300000, age_jours=30)
+        octets(self.chemin("Library/Logs/App/neuf.log"), 300000)
+        _, ids = self.scanner()
+        self.e.nettoyer([ids["App"]])
+        self.assertEqual(os.listdir(self.chemin("Library/Logs/App")), ["neuf.log"])
+
+    def test_app_ouverte_laissee_de_cote(self):
+        octets(self.chemin("Library/Caches/Google/x"), 300000)
+        with mock.patch.object(nettoyage, "applications_ouvertes", return_value={"google"}):
+            r, ids = self.scanner()
+        self.assertEqual((ids, r["ignores"]), ({}, ["Google"]))
+
+    def test_app_ouverte_apres_le_scan(self):
+        octets(self.chemin("Library/Caches/Google/x"), 300000)
+        _, ids = self.scanner()
+        with mock.patch.object(nettoyage, "applications_ouvertes", return_value={"google"}):
+            self.assertEqual(self.e.nettoyer(ids.values())["echecs"], 1)
+        self.assertTrue(os.path.exists(self.chemin("Library/Caches/Google/x")))
+
+    def test_gros_fichiers_sans_ouvrir_les_phototheques(self):
+        octets(self.chemin("Movies/film.mov"), 400000)
+        octets(self.chemin("Pictures/P.photoslibrary/originals/b.mov"), 400000)
+        octets(self.chemin("Documents/.git/pack"), 400000)
+        with mock.patch.object(nettoyage, "GROS_FICHIER", 200000):
+            self.e.analyser(10 ** 12)
+            while self.e.etat_analyse()["etat"] == "en_cours":
+                time.sleep(0.02)
+        r = self.e.etat_analyse()
+        self.assertEqual(r["etat"], "fini", r)
+        self.assertEqual([f["nom"] for f in r["fichiers"]], ["film.mov"])
+        images = next(d for d in r["dossiers"] if d["nom"] == "Images")
+        self.assertGreaterEqual(images["octets"], 400000)
+
+
+class MiseAJour(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.maj = maj.MiseAJour(os.path.join(self.tmp, "Application Support"))
+
+    def essayer(self, version=None, script="exit 3"):
+        """Publie une fausse archive et renvoie le message affiché."""
+        source = os.path.join(self.tmp, "depot-Principal")
+        os.makedirs(os.path.join(source, "vigie"), exist_ok=True)
+        with open(os.path.join(source, "installer.sh"), "w") as f:
+            f.write(script)
+        with open(os.path.join(source, "vigie", "__init__.py"), "w") as f:
+            f.write('"""x"""\n\nVERSION = "%s"\n' % version if version else "")
+        archive = os.path.join(self.tmp, "a.tar.gz")
+        with tarfile.open(archive, "w:gz") as t:
+            t.add(source, "depot-Principal")
+        with mock.patch.object(maj, "ARCHIVE", "file://" + archive):
+            return self.maj.lancer()["message"]
+
+    def test_numeros(self):
+        self.assertGreater(maj.numero("1.10"), maj.numero("1.9"))
+
+    def test_deja_a_jour_n_installe_rien(self):
+        temoin = os.path.join(self.tmp, "temoin")
+        for version in (VERSION, "0.9"):
+            self.assertIn("est à jour", self.essayer(version, "touch '%s'" % temoin))
+        self.assertFalse(os.path.exists(temoin))
+
+    def test_version_recente_lance_son_installateur(self):
+        temoin = os.path.join(self.tmp, "temoin")
+        message = self.essayer("99.0", "touch '%s'; exit 3" % temoin)
+        self.assertTrue(os.path.exists(temoin))
+        self.assertIn("reste en place", message)  # l'installateur a rendu la main
+
+    def test_archive_incomplete(self):
+        self.assertIn("incomplète", self.essayer())
+
+    def test_pas_de_connexion(self):
+        with mock.patch.object(maj, "ARCHIVE", "http://127.0.0.1:1/a"):
+            self.assertIn("joindre GitHub", self.maj.lancer()["message"])
+
+    def test_depot_prive(self):
+        class Refus(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(404)
+
+            def log_message(self, *_):
+                pass
+        serveur = HTTPServer(("127.0.0.1", 0), Refus)
+        self.addCleanup(serveur.server_close)
+        threading.Thread(target=serveur.handle_request, daemon=True).start()
+        with mock.patch.object(maj, "ARCHIVE", "http://127.0.0.1:%d/a" % serveur.server_port), \
+                mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+            self.assertIn("public", self.maj.lancer()["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,42 @@
+name: Essai sur Mac
+# Les minutes macOS sont chères : seulement à la main, ou si le message du commit
+# contient [essai mac].
+on:
+  workflow_dispatch:
+  push:
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[essai mac]')
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {machine: macos-latest, python: /usr/bin/python3}
+          - {machine: macos-15-intel, python: /usr/local/bin/python3}
+    env:
+      VIGIE_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Installation
+        run: bash installer.sh --sans-ouvrir
+      # En premier : une demande d'autorisation à l'écran viendrait alors de Vigie seule.
+      - name: Ouverture par l'icône
+        run: |
+          D="$HOME/Library/Application Support/Vigie"
+          "$D/venv/bin/python" tests/barre_visible.py || CODE=1
+          cat "$D/journal.txt"
+          pkill -x Vigie || CODE=1
+          exit ${CODE:-0}
+      - name: Tests
+        if: always()
+        run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" -m unittest discover tests'
+      - name: Essai des fenêtres
+        if: always()
+        run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" tests/essai_mac.py'
+      - name: Mise à jour par le bouton
+        if: always()
+        run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" tests/essai_maj.py'

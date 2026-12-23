@@ -1,0 +1,45 @@
+/* Une seule ambiance, de nuit : la lumière vient des liquides. */
+@font-face {
+  font-family: "Mona Sans";
+  src: url(mona-sans.woff2) format("woff2");
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+}
+:root {
+  color-scheme: dark;
+  --fond: #16123d;
+  --fond2: #221c58;
+  --encre: #f5f3ff;
+  --encre2: #b9b2e0;
+  --trait: rgb(185 178 224 / .18);
+  --panneau: rgb(14 10 44 / .78);
+  --cpu: #3de8ff;
+  --ram: #ff6bb5;
+  --disque: #ffc53d;
+  --batterie: #b8f03c;
+  --net: #c9d2ff;
+  --souple: cubic-bezier(.3, 1.35, .5, 1);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  font: 13px/1.45 "Mona Sans", -apple-system, system-ui, sans-serif;
+  color: var(--encre);
+  cursor: default;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
+:focus-visible { outline: 2px solid var(--encre); outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.voyant { flex: none; }
+.voyant path { fill: #5ee07a; }
+.voyant[data-niveau="attention"] path { fill: #ffc53d; }
+.voyant[data-niveau="critique"] path { fill: #ff6470; }
+.voyant .signe { fill: none !important; stroke: #16123d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

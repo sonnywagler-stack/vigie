@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Widget Vigie</title>
+<link rel="stylesheet" href="commun.css">
+<style>
+  html, body { background: transparent; }
+  main { height: 100%; background: linear-gradient(180deg, var(--fond2), var(--fond) 60%); border-radius: 22px; padding: 11px 13px 10px; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; height: 26px; margin-bottom: 9px; }
+  .voyant { width: 17px; height: 17px; }
+  h1 { font-size: 14px; font-weight: 700; font-stretch: 110%; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header button { width: 26px; height: 26px; border-radius: 99px; display: grid; place-items: center; color: var(--encre2); transition: background .2s, transform .35s var(--souple); }
+  header button:hover { background: rgb(255 255 255 / .14); color: var(--encre); }
+  header button:active { transform: scale(.88); }
+  header svg:not(.voyant) { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #scene { position: relative; flex: 1; min-height: 0; }
+  #eau { position: absolute; inset: -9px; width: calc(100% + 18px); height: calc(100% + 18px); pointer-events: none; }
+  .bac { position: absolute; top: 0; bottom: 0; border-radius: 15px; text-align: left; }
+  .bac span { position: absolute; left: 8px; bottom: 9px; display: flex; flex-direction: column; font-size: 10.5px; line-height: 1.25; font-stretch: 75%; font-weight: 600; white-space: nowrap; }
+  .bac strong { font-size: 19px; line-height: 1.1; font-weight: 750; font-stretch: 82%; letter-spacing: -.02em; }
+  footer { margin-top: 9px; display: flex; justify-content: space-between; color: var(--encre2); font-size: 11.5px; font-weight: 500; }
+  .sans-gl .bac { background: linear-gradient(0deg, var(--c1), var(--c2)) bottom / 100% var(--niveau, 0%) no-repeat rgb(255 255 255 / .07); }
+</style>
+<main>
+  <header>
+    <svg class="voyant" viewBox="0 0 18 18" aria-hidden="true"></svg>
+    <h1>Lecture en cours…</h1>
+    <button id="ouvrir" title="Ouvrir Vigie" aria-label="Ouvrir Vigie"><svg viewBox="0 0 16 16"><path d="M9.5 2.5h4v4M13.5 2.5L8 8M6.5 3h-3a1 1 0 0 0-1 1v8.500a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1v-3"/></svg></button>
+    <button id="masquer" title="Masquer le widget" aria-label="Masquer le widget"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </header>
+  <div id="scene">
+    <canvas id="eau" aria-hidden="true"></canvas>
+    <button class="bac" id="cpu"><span><strong>–</strong>Processeur</span></button>
+    <button class="bac" id="ram"><span><strong>–</strong>Mémoire</span></button>
+    <button class="bac" id="disque"><span><strong>–</strong>Stockage</span></button>
+    <button class="bac" id="batterie"><span><strong>–</strong>Batterie</span></button>
+  </div>
+  <footer><span id="recu"></span><span id="envoye"></span></footer>
+</main>
+<script src="commun.js"></script>
+<script src="liquide.js"></script>
+<script>
+  const CLES = ["cpu", "ram", "disque", "batterie"], scene = $("#scene");
+  const eau = new Liquide($("#eau"), { bacs: CLES, zone: 54, marge: 9, nettete: 2, repos: 24, calme: 8, arrondi: 15 });
+  let presents = 4;
+  eau.avant = () => {
+    const vide = 6, l = (scene.clientWidth - vide * (presents - 1)) / presents;
+    eau.bacs.forEach((b, i) => {
+      Object.assign(b, { x: i * (l + vide), l, h: scene.clientHeight, opacite: i < presents ? 1 : 0 });
+      const s = $("#" + b.cle).style;
+      s.left = `${b.x}px`; s.width = `${l}px`;
+    });
+  };
+  CLES.forEach((c) => { const s = $("#" + c).style; s.setProperty("--c1", LIQUIDES[c][0]); s.setProperty("--c2", LIQUIDES[c][1]); });
+
+  function remplir(i, valeur, agitation, detail, profil) {
+    const n = $("#" + CLES[i]);
+    $("strong", n).textContent = pct(valeur);
+    n.title = detail;
+    n.style.setProperty("--niveau", `${valeur}%`);
+    Object.assign(eau.bacs[i], { profil: profil ?? plat(valeur), agitation });
+  }
+  suivre((m) => {
+    voyant($(".voyant"), m.verdict.niveau);
+    $("h1").textContent = m.verdict.titre;
+    remplir(0, m.cpu.total, .8 + m.cpu.total / 22, m.processus.cpu[0] ? `Le plus actif : ${m.processus.cpu[0].nom}` : "", profilCoeurs(m.cpu.coeurs));
+    remplir(1, m.ram.pourcentage, { elevee: 3, critique: 5 }[m.ram.pression] ?? .9, `${memoire(m.ram.utilisee)} sur ${memoire(m.ram.total)}`);
+    remplir(2, m.disque.pourcentage, .8, `${octets(m.disque.disponible)} libres`);
+    presents = m.batterie ? 4 : 3;
+    $("#batterie").hidden = !m.batterie;
+    if (m.batterie) remplir(3, m.batterie.pourcentage, m.batterie.secteur ? 2 : .8, etatBatterie(m.batterie));
+    $("#recu").textContent = `Reçu ${debit(m.reseau.recu)}`;
+    $("#envoye").textContent = `Envoyé ${debit(m.reseau.envoye)}`;
+  });
+
+  const position = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  document.addEventListener("pointermove", (e) => eau.bouger(...position(e)));
+  document.documentElement.addEventListener("pointerleave", () => eau.sortir());
+  // Le widget se déplace en le faisant glisser : ce n'est un clic que s'il n'a pas bougé.
+  let depart = [0, 0];
+  document.addEventListener("pointerdown", (e) => {
+    depart = [e.screenX, e.screenY];
+    const [x] = position(e), i = eau.bacs.findIndex((b) => x >= b.x && x <= b.x + b.l);
+    if (i >= 0 && e.target.closest(".bac")) eau.eclabousser(i, x, .7);
+  });
+  CLES.forEach((c) => ($("#" + c).onclick = (e) => {
+    if (!e.detail || Math.hypot(e.screenX - depart[0], e.screenY - depart[1]) < 5) pywebview.api.ouvrir(c);
+  }));
+  $("#ouvrir").onclick = () => pywebview.api.ouvrir();
+  $("#masquer").onclick = () => pywebview.api.afficher_widget(false);
+</script>
+</html>
