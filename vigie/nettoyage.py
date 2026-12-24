@@ -8,6 +8,7 @@ Règles de sécurité :
 """
 
 import heapq
+import itertools
 import os
 import shutil
 import stat
@@ -30,6 +31,11 @@ CACHES_DEV = ("Homebrew", "pip", "Yarn", "pnpm", "go-build", "CocoaPods", "types
 PAQUETS = (".photoslibrary", ".app", ".musiclibrary", ".tvlibrary", ".fcpbundle",
            ".imovielibrary", ".sparsebundle", ".logicx", ".band", ".bundle", ".framework",
            ".aplibrary", ".pkg", ".xcodeproj", ".utm", ".pvm", ".vmwarevm")
+
+
+# Jamais réutilisés : un numéro resté à l'écran ne peut pas désigner autre chose
+# après une nouvelle recherche.
+NUMEROS = itertools.count()
 
 
 def _place(infos):
@@ -90,6 +96,37 @@ def taille(chemin):
     return _place(infos)
 
 
+def finder(*lignes, argument=None):
+    """Demande une action au Finder. Renvoie None si elle a réussi, sinon l'explication."""
+    if not MAC:
+        return "Disponible uniquement sur macOS."
+    script = [x for ligne in lignes for x in ("-e", ligne)]
+    r = subprocess.run(["osascript"] + script + ([argument] if argument else []),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if r.returncode == 0:
+        return None
+    erreur = r.stderr.decode("utf-8", "replace")
+    if "-1743" in erreur:
+        return ("Autorisez Vigie à contrôler le Finder dans Réglages Système, "
+                "Confidentialité et sécurité, Automatisation.")
+    return "Annulé." if "-128" in erreur else "Le Finder a refusé."
+
+
+def jeter(chemin):
+    """Met un élément à la corbeille. Renvoie None si c'est fait, sinon l'explication."""
+    if not MAC:
+        return "Disponible uniquement sur macOS."
+    from Foundation import NSFileManager, NSURL
+    ok, _, _ = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+        NSURL.fileURLWithPath_(chemin), None, None)
+    if ok:
+        return None
+    # Une app de l'App Store demande un mot de passe, que seul le Finder sait réclamer.
+    return finder("on run argv",
+                  'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)',
+                  "end run", argument=chemin)
+
+
 def applications_ouvertes():
     """Noms sous lesquels les apps en cours peuvent ranger leurs caches."""
     if not MAC:
@@ -133,7 +170,7 @@ class Entretien:
                 octets = self._taille_cible(chemin, genre)
                 if octets < 100 * 1000:
                     continue
-                ident = "c%d" % len(cibles)
+                ident = "c%d" % next(NUMEROS)
                 cibles[ident] = (chemin, genre)
                 liste.append({"id": ident, "nom": nom, "octets": octets})
             liste.sort(key=lambda x: -x["octets"])
@@ -265,19 +302,11 @@ class Entretien:
 
     def vider_corbeille(self):
         """Passe par le Finder, qui gère les volumes externes et les fichiers verrouillés."""
-        if not MAC:
-            return {"ok": False, "message": "Disponible uniquement sur macOS."}
-        r = subprocess.run(
-            ["osascript", "-e", 'tell application "Finder" to empty trash'],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if r.returncode == 0:
-            return {"ok": True, "message": "Corbeille vidée."}
-        erreur = r.stderr.decode("utf-8", "replace")
-        if "-1743" in erreur:
-            return {"ok": False, "message": "Autorisez Vigie à contrôler le Finder dans Réglages "
-                    "Système, Confidentialité et sécurité, Automatisation."}
-        return {"ok": False, "message": "Le Finder n'a pas vidé la corbeille. Elle est peut-être "
-                "déjà vide, ou un fichier est en cours d'utilisation."}
+        erreur = finder('tell application "Finder" to empty trash')
+        if erreur == "Le Finder a refusé.":
+            erreur = ("Le Finder n'a pas vidé la corbeille. Elle est peut-être déjà vide, "
+                      "ou un fichier est en cours d'utilisation.")
+        return {"ok": not erreur, "message": erreur or "Corbeille vidée."}
 
     # --- Analyse du stockage ----------------------------------------------
 
@@ -321,8 +350,8 @@ class Entretien:
             dossiers.sort(key=lambda d: -d["octets"])
             reste = max(0, utilise - sum(d["octets"] for d in dossiers))
             fichiers, table = [], {}
-            for i, (octets, chemin, date) in enumerate(heapq.nlargest(25, gros)):
-                ident = "f%d" % i
+            for octets, chemin, date in heapq.nlargest(25, gros):
+                ident = "f%d" % next(NUMEROS)
                 table[ident] = chemin
                 fichiers.append({
                     "id": ident, "nom": os.path.basename(chemin), "octets": octets, "date": date,
@@ -345,13 +374,9 @@ class Entretien:
         chemin = self._fichiers.get(ident)
         if not chemin or not os.path.isfile(chemin) or os.path.islink(chemin):
             return {"ok": False, "message": "Ce fichier n'est plus à cet endroit."}
-        if not MAC:
-            return {"ok": False, "message": "Disponible uniquement sur macOS."}
-        from Foundation import NSFileManager, NSURL
-        ok, _, erreur = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
-            NSURL.fileURLWithPath_(chemin), None, None)
-        if not ok:
-            return {"ok": False, "message": str(erreur.localizedDescription())}
+        erreur = jeter(chemin)
+        if erreur:
+            return {"ok": False, "message": erreur}
         with self._verrou:
             self._fichiers.pop(ident, None)
             self._analyse["fichiers"] = [

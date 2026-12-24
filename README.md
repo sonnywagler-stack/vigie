@@ -35,6 +35,9 @@ fusionner sur la branche par défaut.
     consomment. On peut les attraper et les lancer.
   - Glisser sur les courbes du bas remonte les deux dernières minutes.
 - **Stockage** : la place occupée par dossier et les fichiers de plus de 200 Mo.
+- **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
+  l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
+  que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
 - **Nettoyage** : caches, vieux journaux et corbeille. Rien n'est supprimé sans
   confirmation, et vos documents ne sont jamais proposés.
 - **Ce Mac** : modèle, puce, santé de la batterie, version de macOS.
@@ -69,6 +72,9 @@ menus est pleine, macOS cache les icônes en trop, surtout près de l'encoche.
   l'état thermique donné par macOS et la température de la batterie.
 - Certains dossiers protégés ne sont lisibles qu'avec l'accès complet au disque
   (Réglages Système, Confidentialité et sécurité).
+- Désinstaller ne retire pas ce qu'une application a installé hors de votre dossier
+  personnel (pilotes, services dans `/Library`), ni ses données protégées par macOS
+  (`~/Library/Containers`).
 
 Aucune donnée ne quitte le Mac. L'animation se met en pause quand la fenêtre est
 cachée, et s'arrête si « Réduire les animations » est activé dans macOS.

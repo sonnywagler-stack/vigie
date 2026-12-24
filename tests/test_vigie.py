@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vigie import VERSION, maj, mesures, nettoyage  # noqa: E402
+from vigie import VERSION, applications, maj, mesures, nettoyage  # noqa: E402
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -338,6 +338,115 @@ class Nettoyage(unittest.TestCase):
     def test_dossier_de_caches_illisible(self):
         with mock.patch.object(os, "listdir", side_effect=PermissionError(1, "refus")):
             self.assertEqual(self.e._vider(self.chemin()), 1)
+
+
+class Desinstallation(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.maison = os.path.realpath(tmp.name)
+        self.jetes = []
+        self.a = applications.Applications(
+            self.maison, [self.chemin("Applications")], self.jeter)
+
+    def chemin(self, *p):
+        return os.path.join(self.maison, *p)
+
+    def jeter(self, chemin):
+        self.jetes.append(os.path.relpath(chemin, self.maison))
+        os.rename(chemin, self.chemin("corbeille%d" % len(self.jetes)))
+
+    def app(self, lieu, ident, version="1.0"):
+        octets(self.chemin("Applications", lieu, "Contents", "MacOS", "x"), 300000)
+        with open(self.chemin("Applications", lieu, "Contents", "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": ident,
+                           "CFBundleShortVersionString": version}, f)
+
+    def lister(self):
+        self.a.lister()
+        while self.a.etat()["etat"] != "fini":
+            time.sleep(0.01)
+        return {x["nom"]: x for x in self.a.etat()["apps"]}
+
+    def test_liste(self):
+        self.app("Figma.app", "com.figma.Desktop", "126.1")
+        self.app("Suite/Outil.app", "org.suite.outil")
+        self.app("Vigie.app", "fr.vigie.app")
+        self.app("Trop/Loin/Cachee.app", "a.b")
+        os.makedirs(self.chemin("Applications/Cassee.app"))
+        os.symlink(self.chemin("Applications/Figma.app"), self.chemin("Applications/Lien.app"))
+        apps = self.lister()
+        self.assertEqual(sorted(apps), ["Cassee", "Figma", "Outil"])
+        self.assertEqual(apps["Figma"]["version"], "126.1")
+        self.assertGreaterEqual(apps["Figma"]["octets"], 300000)
+        self.assertNotIn("chemin", apps["Figma"])
+
+    def test_dates(self):
+        self.assertEqual(applications.lire_dates(b"2026-12-20 10:00:00 +0000\0(null)", 3),
+                         [1797760800, None, None])
+
+    def test_fichiers_associes_exacts(self):
+        self.app("Figma.app", "com.figma.Desktop")
+        self.app("Autre.app", "com.figma.Desktop.beta")
+        for f in ("Caches/com.figma.Desktop/a", "Preferences/com.figma.Desktop.plist",
+                  "Application Support/Figma/projet", "Caches/com.figma.Desktop.beta/a",
+                  "Application Support/Figma Mirror/a", "Caches/Autre/a"):
+            octets(self.chemin("Library", f), 200000)
+        octets(self.chemin("Documents/Figma/a"), 1000)
+        os.makedirs(self.chemin("Library/Logs"))
+        os.symlink(self.chemin("Documents"), self.chemin("Library/Logs/Figma"))
+        r = self.a.associes(self.lister()["Figma"]["id"])
+        self.assertEqual(r["traces"]["lieux"], ["~/Library/Caches/com.figma.Desktop",
+                                                "~/Library/Preferences/com.figma.Desktop.plist"])
+        self.assertEqual(r["donnees"]["lieux"], ["~/Library/Application Support/Figma"])
+        self.assertGreaterEqual(r["donnees"]["octets"], 200000)
+
+    def test_garde_ce_qui_sert_a_une_autre_copie(self):
+        self.app("Figma.app", "com.figma.Desktop")
+        self.app("Ancien/Figma.app", "com.figma.Desktop")
+        octets(self.chemin("Library/Caches/com.figma.Desktop/a"), 200000)
+        octets(self.chemin("Library/Application Support/Figma/a"), 200000)
+        self.lister()
+        idents = [x["id"] for x in self.a.etat()["apps"]]
+        self.assertEqual(len(idents), 2)
+        for ident in idents:
+            r = self.a.associes(ident)
+            self.assertEqual((r["traces"]["lieux"], r["donnees"]["lieux"]), ([], []))
+
+    def test_desinstalle_seulement_ce_qui_est_choisi(self):
+        self.app("Figma.app", "com.figma.Desktop")
+        octets(self.chemin("Library/Caches/com.figma.Desktop/a"), 200000)
+        octets(self.chemin("Library/Application Support/Figma/a"), 200000)
+        ident = self.lister()["Figma"]["id"]
+        for faux in ("a", self.chemin("Applications/Figma.app"), "../Documents"):
+            self.assertFalse(self.a.desinstaller(faux, True, True)["ok"])
+        r = self.a.desinstaller(ident, True, False)
+        self.assertTrue(r["ok"], r)
+        self.assertGreaterEqual(r["octets"], 500000)
+        self.assertEqual(self.jetes, ["Applications/Figma.app", "Library/Caches/com.figma.Desktop"])
+        self.assertTrue(os.path.exists(self.chemin("Library/Application Support/Figma/a")))
+        self.assertEqual(self.a.etat()["apps"], [])
+
+    def test_un_ancien_numero_ne_designe_plus_rien(self):
+        self.app("Figma.app", "com.figma.Desktop")
+        ancien = self.lister()["Figma"]["id"]
+        self.app("Autre.app", "com.autre.App")
+        self.lister()
+        self.assertFalse(self.a.desinstaller(ancien, True, True)["ok"])
+        self.assertEqual(self.jetes, [])
+
+    def test_ne_touche_a_rien_en_cas_de_doute(self):
+        self.app("Figma.app", "com.figma.Desktop")
+        octets(self.chemin("Library/Caches/com.figma.Desktop/a"), 200000)
+        ident = self.lister()["Figma"]["id"]
+        with mock.patch.object(applications, "applications_en_cours",
+                               return_value={self.chemin("Applications/Figma.app")}):
+            self.assertIn("ouverte", self.a.desinstaller(ident, True, True)["message"])
+        with mock.patch.object(self.a, "_jeter", return_value="Refus."):
+            self.assertIn("Refus.", self.a.desinstaller(ident, True, True)["message"])
+        self.app("Figma.app", "com.autre.App")  # remplacée depuis la liste
+        self.assertIn("Actualisez", self.a.desinstaller(ident, True, True)["message"])
+        self.assertEqual(self.jetes, [])
 
 
 class MiseAJour(unittest.TestCase):

@@ -26,7 +26,7 @@ function places() {
     presents.forEach((_, i) => { sortie[i] = { x, l: poids[i] * unite, a: 1 }; x += poids[i] * unite + vide; });
     sortie[NET].x = total;
   } else {
-    sortie[vue === "stockage" ? DISQUE : NET] = { x: 0, l: G, a: 1 };
+    sortie[vue === "nettoyage" ? NET : DISQUE] = { x: 0, l: G, a: 1 };
   }
   return sortie;
 }
@@ -104,6 +104,8 @@ function choisir(o, focus) {
   if (focus) o.focus();
   viser(null);
   classer();
+  if (vue === "applications" && !apps) lireApplications();
+  gouttesDisque();
   if (derniere) dessiner(derniere);
 }
 onglets.forEach((o, i) => {
@@ -210,17 +212,20 @@ function dire(texte) {
   minuterie = setTimeout(() => ($("#message").textContent = ""), 6000);
 }
 
-function confirmer(titre, detail, action) {
+// `choix` : cases à cocher { cle, titre, detail, coche }. Renvoie faux, ou l'état de chacune.
+function confirmer(titre, detail, action, choix = []) {
   const d = $("#confirmer");
   $("h2", d).textContent = titre;
   $("p", d).textContent = detail;
+  const cases = choix.map((c) => el("input", { type: "checkbox", checked: c.coche }));
+  $("ul", d).replaceChildren(...choix.map((c, i) => el("li", {}, el("label", {}, cases[i], el("span", {}, c.titre, el("small", {}, c.detail))))));
   const [non, oui] = d.querySelectorAll("button");
   oui.textContent = action;
   d.returnValue = "non";
   non.onclick = () => d.close("non");
   oui.onclick = () => d.close("oui");
   d.showModal();
-  return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "oui"), { once: true }));
+  return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "oui" && Object.fromEntries(choix.map((c, i) => [c.cle, cases[i].checked]))), { once: true }));
 }
 
 // --- En direct ---------------------------------------------------------------------
@@ -392,6 +397,13 @@ temps.addEventListener("pointermove", (e) => {
 temps.addEventListener("pointerleave", () => { passe = null; eau.reveiller(); if (derniere) { dessinerBacs(derniere); ecrireTemps(derniere); } });
 
 // --- Stockage ----------------------------------------------------------------------------
+// Dans le réservoir du stockage flottent les emplacements, ou les plus grosses applications.
+let gouttesLieux = [];
+function gouttesDisque() {
+  if (vue !== "applications") return eau.definirGouttes(DISQUE, gouttesLieux);
+  const grosses = [...(apps ?? [])].filter((a) => a.octets).sort((a, b) => b.octets - a.octets), total = grosses.reduce((s, a) => s + a.octets, 0);
+  eau.definirGouttes(DISQUE, grosses.slice(0, 10).map((a) => ({ id: a.id, nom: a.nom, valeur: octets(a.octets), titre: a.nom, detail: octets(a.octets), taille: a.octets / total * .5 })));
+}
 $("#vers-stockage").onclick = () => choisir($("#t-stockage"), true);
 function dessinerStockage(m) {
   const d = m.disque;
@@ -428,8 +440,9 @@ function resultatAnalyse(e) {
   $("#st-resultat").hidden = false;
   const max = Math.max(e.reste, ...e.dossiers.map((d) => d.octets), 1), total = derniere.disque.total;
   const lignes = [...e.dossiers, { nom: "macOS et le reste", octets: e.reste }];
-  eau.definirGouttes(DISQUE, lignes.filter((d) => d.octets > total / 500).map((d) => ({
-    id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, taille: d.octets / total })));
+  gouttesLieux = lignes.filter((d) => d.octets > total / 500).map((d) => ({
+    id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, taille: d.octets / total }));
+  gouttesDisque();
   $("#lieux").replaceChildren(...lignes.map((d) => {
     const i = el("i");
     const li = lier(el("li", {}, el("span", {}, d.nom), el("div", { class: "trait" }, i), el("b", {}, d.bloque ? "Accès refusé" : octets(d.octets))), `${DISQUE}:${d.nom}`);
@@ -457,6 +470,105 @@ function dessinerFichiers(fichiers) {
         } }, "Corbeille")));
     return li;
   }));
+}
+
+// --- Applications ------------------------------------------------------------------------
+let apps = null, tri = "octets";
+const lignesApps = new Map(), OUBLIEE = 180 * 86400;
+const age = (a) => Date.now() / 1000 - a.ouverte;
+function depuis(s) {
+  const j = Math.floor(s / 86400), n = j < 60 ? j : j < 730 ? Math.floor(j / 30.4) : Math.floor(j / 365);
+  return j < 1 ? "aujourd'hui" : j < 2 ? "hier" : `il y a ${n} ${j < 60 ? "jours" : j < 730 ? "mois" : "ans"}`;
+}
+
+async function lireApplications() {
+  const b = $("#ap-relire");
+  b.disabled = true;
+  apps ??= [];
+  await api().lister_applications();
+  for (;;) {
+    const e = await api().etat_applications();
+    // Pendant la lecture, l'ordre reste alphabétique : la liste ne saute pas sous la souris.
+    const fini = e.etat === "fini", lues = e.apps.filter((a) => a.octets !== null).length;
+    apps = e.apps;
+    dessinerApplications(!fini);
+    if (fini) break;
+    $("#ap-detail").textContent = apps.length ? `Mesure de la taille : ${lues} sur ${apps.length}…` : "Lecture en cours…";
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  b.disabled = false;
+}
+$("#ap-relire").onclick = lireApplications;
+$("#ap-chercher").oninput = () => dessinerApplications();
+document.querySelectorAll("#ap-tri button").forEach((b) => (b.onclick = () => {
+  tri = b.dataset.tri;
+  document.querySelectorAll("#ap-tri button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  dessinerApplications();
+}));
+
+// Les icônes ne sont lues que pour les lignes qui arrivent à l'écran.
+const veille = new IntersectionObserver((vues) => vues.forEach(async (v) => {
+  if (!v.isIntersecting) return;
+  veille.unobserve(v.target);
+  const adresse = await api().icone_application(v.target.dataset.app);
+  if (adresse) { const image = el("img", { alt: "" }); image.src = adresse; $("i", v.target)?.replaceWith(image); }
+}));
+
+function ligneApplication(a) {
+  const l = lier(el("li", { "data-app": a.id }, el("i"),
+    el("div", {}, el("span", {}, a.nom), el("small")), el("b"),
+    el("button", { class: "discret", "aria-label": `Désinstaller ${a.nom}`, onclick: () => desinstaller(a.id) }, "Désinstaller")), `${DISQUE}:${a.id}`);
+  veille.observe(l);
+  return l;
+}
+function dessinerApplications(enCours = false) {
+  const sans = (t) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase(), cherche = sans($("#ap-chercher").value.trim());
+  const parNom = (a, b) => a.nom.localeCompare(b.nom, "fr"), ordre = enCours ? "nom" : tri;
+  // « Oubliées » : la plus ancienne ouverture d'abord, puis celles que macOS n'a jamais vues ouvertes.
+  const liste = apps.filter((a) => sans(a.nom).includes(cherche)).sort((a, b) =>
+    (ordre === "octets" ? b.octets - a.octets : ordre === "ouverte" ? (a.ouverte ?? 1e12) - (b.ouverte ?? 1e12) : 0) || parNom(a, b));
+  const connues = new Set(apps.map((a) => a.nom + a.id));
+  for (const [cle] of lignesApps) if (!connues.has(cle)) lignesApps.delete(cle);
+  $("#ap-liste").replaceChildren(...liste.map((a) => {
+    const cle = a.nom + a.id;
+    if (!lignesApps.has(cle)) lignesApps.set(cle, ligneApplication(a));
+    const l = lignesApps.get(cle), sous = $("small", l), oubliee = a.ouverte && age(a) > OUBLIEE;
+    sous.textContent = [a.version && `Version ${a.version}`, a.ouverte ? `${oubliee ? "pas ouverte depuis" : "ouverte"} ${oubliee ? depuis(age(a)).slice(7) : depuis(age(a))}` : "date d'ouverture inconnue"].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase());
+    sous.classList.toggle("oubliee", !!oubliee);
+    $("b", l).textContent = a.octets === null ? "…" : octets(a.octets);
+    $("button", l).disabled = enCours;
+    return l;
+  }));
+  $("#ap-vide").hidden = !!liste.length || enCours;
+  if (enCours) return;
+  const oubliees = apps.filter((a) => a.ouverte && age(a) > OUBLIEE), somme = (l) => octets(l.reduce((s, a) => s + a.octets, 0));
+  $("#ap-titre").textContent = apps.length ? `${somme(apps)} d'applications` : "Aucune application";
+  $("#ap-detail").textContent = oubliees.length
+    ? `${oubliees.length > 1 ? `${oubliees.length} n'ont pas été ouvertes` : "Une seule n'a pas été ouverte"} depuis plus de 6 mois : ${somme(oubliees)}.`
+    : `${nombre(apps.length)} installées. Celles de macOS ne sont pas listées.`;
+  if (vue === "applications") gouttesDisque();
+}
+
+async function desinstaller(id) {
+  const a = apps.find((x) => x.id === id), f = await api().fichiers_associes(id);
+  if (!a || !f) return dire("Cette application n'est plus à cet endroit. Actualisez la liste.");
+  const choix = [
+    { cle: "traces", titre: `Caches et réglages, ${octets(f.traces.octets)}`, detail: f.traces.lieux.join(", "), coche: true },
+    { cle: "donnees", titre: `Ses données, ${octets(f.donnees.octets)}`, detail: `Elles peuvent contenir votre travail. ${f.donnees.lieux.join(", ")}`, coche: false },
+  ].filter((c) => f[c.cle].lieux.length);
+  const r = await confirmer(`Désinstaller ${a.nom} ?`, `L'application (${octets(a.octets)}) ira à la corbeille. Vous pourrez l'en ressortir tant que la corbeille n'est pas vidée.`, "Désinstaller", choix);
+  if (!r) return;
+  const l = lignesApps.get(a.nom + a.id), b = $("button", l);
+  b.disabled = true;
+  b.textContent = "En cours…";
+  const e = await api().desinstaller(id, !!r.traces, !!r.donnees);
+  b.disabled = false;
+  b.textContent = "Désinstaller";
+  if (!e.ok) return dire(e.message);
+  dire(`${e.nom} est à la corbeille. Videz-la pour récupérer ${octets(e.octets)}.` + (e.restes ? ` ${e.restes} éléments associés n'ont pas pu être déplacés.` : ""));
+  apps = apps.filter((x) => x.id !== id);
+  l.classList.add("partie");
+  setTimeout(() => dessinerApplications(), 300);
 }
 
 // --- Nettoyage ---------------------------------------------------------------------------

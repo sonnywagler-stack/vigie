@@ -9,6 +9,7 @@ import sys
 import webview
 
 from vigie import VERSION
+from vigie.applications import Applications
 from vigie.maj import MiseAJour
 from vigie.mesures import Collecteur, Journal
 from vigie.nettoyage import Entretien
@@ -20,9 +21,9 @@ DONNEES = os.path.expanduser(
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
 # Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Nouveautés : batterie, réseau, courbes et réglages, dans le panneau de la barre."
+NOUVEAU = "Nouveau : l'onglet Applications, pour voir leur place et les désinstaller."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
-ONGLETS = ("stockage", "nettoyage")
+ONGLETS = ("stockage", "applications", "nettoyage")
 CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
 MENUS = {
     "global.quit": "Quitter", "global.cancel": "Annuler",
@@ -118,6 +119,21 @@ class Pont:
     def mettre_corbeille(self, ident):
         return self._v.entretien.mettre_corbeille(str(ident))
 
+    def lister_applications(self):
+        self._v.applications.lister()
+
+    def etat_applications(self):
+        return self._v.applications.etat()
+
+    def icone_application(self, ident):
+        return self._v.dessin(self._v.applications.dossier(str(ident)))
+
+    def fichiers_associes(self, ident):
+        return self._v.applications.associes(str(ident))
+
+    def desinstaller(self, ident, traces, donnees):
+        return self._v.applications.desinstaller(str(ident), bool(traces), bool(donnees))
+
     def preferences(self):
         return {"epingle": self._v.prefs["epingle"], "icone_visible": self._v.icone_visible()}
 
@@ -165,6 +181,7 @@ class Vigie:
         self.prefs = Preferences()
         self.collecteur = Collecteur(Journal(os.path.join(DONNEES, "historique.json")))
         self.entretien = Entretien()
+        self.applications = Applications()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:
@@ -283,6 +300,14 @@ class Vigie:
             return None
         from vigie import barre
         return barre.fiche_application(dossier)
+
+    @staticmethod
+    def dessin(dossier):
+        """Icône d'une application installée, en adresse « data: »."""
+        if not (MAC and dossier):
+            return None
+        from vigie import barre
+        return barre.icone_application(dossier, 64)
 
     def quitter(self):
         self._quitte = True

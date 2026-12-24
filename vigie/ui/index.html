@@ -9,6 +9,7 @@
     <i class="glisseur" aria-hidden="true"></i>
     <button role="tab" id="t-direct" aria-controls="direct" aria-selected="true">En direct</button>
     <button role="tab" id="t-stockage" aria-controls="stockage" aria-selected="false">Stockage</button>
+    <button role="tab" id="t-applications" aria-controls="applications" aria-selected="false">Applications</button>
     <button role="tab" id="t-nettoyage" aria-controls="nettoyage" aria-selected="false">Nettoyage</button>
     <button role="tab" id="t-machine" aria-controls="machine" aria-selected="false">Ce Mac</button>
   </nav>
@@ -63,6 +64,16 @@
     </div>
   </section>
 
+  <section class="page" id="applications" role="tabpanel" aria-labelledby="t-applications" hidden>
+    <div class="titre"><div><h2 class="grand" id="ap-titre">Applications</h2><p id="ap-detail">Lecture en cours…</p></div><button class="discret" id="ap-relire">Actualiser</button></div>
+    <div class="filtres">
+      <input type="search" id="ap-chercher" placeholder="Chercher une application" aria-label="Chercher une application">
+      <div id="ap-tri" role="group" aria-label="Trier par"><button data-tri="octets" aria-pressed="true">Taille</button><button data-tri="ouverte" aria-pressed="false">Oubliées</button><button data-tri="nom" aria-pressed="false">Nom</button></div>
+    </div>
+    <ul class="fichiers apps" id="ap-liste"></ul>
+    <p id="ap-vide" hidden>Aucune application ne porte ce nom.</p>
+  </section>
+
   <section class="page" id="nettoyage" role="tabpanel" aria-labelledby="t-nettoyage" hidden>
     <div class="titre"><div><h2 class="grand" id="net-titre">Nettoyage</h2><p id="net-detail">Recherche des caches et journaux que macOS et vos applications savent recréer. Vos documents ne sont jamais concernés.</p></div><button class="principal" id="scanner">Rechercher</button></div>
     <div id="categories"></div>
@@ -81,7 +92,7 @@
 </footer>
 
 <div id="message" role="status"></div>
-<dialog id="confirmer"><h2></h2><p></p><div><button value="non">Annuler</button><button class="principal" value="oui"></button></div></dialog>
+<dialog id="confirmer"><h2></h2><p></p><ul></ul><div><button value="non">Annuler</button><button class="principal" value="oui"></button></div></dialog>
 <div id="bulle" hidden></div>
 <script src="commun.js"></script>
 <script src="liquide.js"></script>

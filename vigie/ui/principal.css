@@ -99,6 +99,20 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .fichiers span, .fichiers small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fichiers small { color: var(--encre2); font-size: 12px; }
 
+.filtres { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }
+.filtres input { font: inherit; color: inherit; flex: 1; max-width: 300px; padding: 8px 15px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .09); appearance: none; -webkit-appearance: none; user-select: text; -webkit-user-select: text; }
+.filtres input::placeholder { color: var(--encre2); }
+#ap-tri { display: flex; gap: 2px; }
+#ap-tri button { padding: 7px 14px; border-radius: 99px; font-weight: 550; color: var(--encre2); transition: background .2s, color .2s; }
+#ap-tri button:hover { color: var(--encre); }
+#ap-tri button[aria-pressed="true"] { background: rgb(255 255 255 / .13); color: var(--encre); }
+.apps li { grid-template-columns: 36px minmax(0, 1fr) 72px auto; padding: 8px 10px; margin: 0 -10px; border-radius: 12px; border-bottom: 0; transition: background .15s, opacity .25s, transform .35s; }
+.apps li:hover, .apps li.vise { background: rgb(255 255 255 / .08); }
+.apps li.partie { opacity: 0; transform: translateX(60px); }
+.apps img, .apps i { width: 36px; height: 36px; display: block; border-radius: 9px; }
+.apps i { background: rgb(255 255 255 / .1); }
+.apps small.oubliee { color: var(--disque); }
+
 .categorie { padding: 14px 0; border-bottom: 1px solid var(--trait); }
 .categorie > header { display: flex; align-items: center; gap: 13px; }
 .categorie > header div { flex: 1; min-width: 0; }
@@ -110,9 +124,9 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .elements label:hover, .elements .vise label { background: rgb(255 255 255 / .08); }
 .elements span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .elements b { font-weight: 600; }
-.categorie input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; flex: none; margin: 0; border-radius: 7px; border: 2px solid var(--encre2); background: center / 0 no-repeat; transition: background-size .35s var(--souple), background-color .2s, border-color .2s; }
-.categorie input:checked, .categorie input:indeterminate { background-color: var(--net); border-color: var(--net); background-size: 14px; }
-.categorie input:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%2316123d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 7.4l2.9 2.9 5.5-6.2'/%3E%3C/svg%3E"); }
+.categorie input, dialog input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; flex: none; margin: 0; border-radius: 7px; border: 2px solid var(--encre2); background: center / 0 no-repeat; transition: background-size .35s var(--souple), background-color .2s, border-color .2s; }
+.categorie input:checked, .categorie input:indeterminate, dialog input:checked { background-color: var(--net); border-color: var(--net); background-size: 14px; }
+.categorie input:checked, dialog input:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' fill='none' stroke='%2316123d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.8 7.4l2.9 2.9 5.5-6.2'/%3E%3C/svg%3E"); }
 .categorie input:indeterminate { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14' stroke='%2316123d' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3.5 7h7'/%3E%3C/svg%3E"); }
 
 #fiche { display: grid; grid-template-columns: minmax(150px, 210px) 1fr; margin-top: 14px; max-width: 640px; }
@@ -138,6 +152,11 @@ dialog[open] { animation: arrive-d .45s var(--souple); }
 @keyframes arrive-d { from { opacity: 0; transform: scale(.9); } }
 dialog::backdrop { background: rgb(12 8 42 / .6); }
 dialog h2 { font-size: 19px; font-weight: 700; margin-bottom: 6px; }
+dialog ul { list-style: none; padding: 0; }
+dialog ul:empty { display: none; }
+dialog label { display: flex; gap: 12px; margin-top: 14px; }
+dialog label span { min-width: 0; font-weight: 600; }
+dialog label small { display: block; font-size: 12px; font-weight: 450; color: var(--encre2); overflow-wrap: anywhere; }
 dialog div { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 dialog div button:first-child { padding: 10px 18px; border-radius: 99px; background: rgb(255 255 255 / .12); font-weight: 600; }
 

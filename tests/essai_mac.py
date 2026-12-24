@@ -1,10 +1,13 @@
 """Essai de l'app complète sur un vrai Mac : barre des menus, panneau, fenêtre.
 
-À lancer avec le Python de l'installation. Ne supprime aucun fichier.
+À lancer avec le Python de l'installation. Ne touche qu'aux fichiers
+qu'il a créés, sauf sur un Mac jetable d'intégration continue (variable CI).
 """
 
 import json
 import os
+import plistlib
+import shutil
 import subprocess
 import sys
 import threading
@@ -246,6 +249,92 @@ def nouveautes(bouton, panneau):
         verifier("raccourci désactivé", not panneau.isVisible())
 
 
+def batterie_simulee(bouton, panneau):
+    """Les Mac de test n'ont pas de batterie : celle-ci passe par le même chemin qu'une vraie."""
+    b, c, dans = v._barre, v.collecteur, v.widget.evaluate_js
+    c._batterie = lambda: {"pourcentage": 64, "secteur": False, "minutes": 252, "cycles": 143,
+                           "temperature": 31.2, "watts": -8.4}
+    verifier("batterie prise en compte", attendre(lambda: c.instantane()["batterie"], 5))
+    v.regler("barre", ["cpu", "ram", "disque", "batterie", "net"])
+    v.regler("chiffre", "batterie")
+    verifier("cinq capsules dans la barre", attendre(
+        lambda: len(b.icone.cles) == 5 and (b.titre or "").startswith("64"), 5))
+    verifier("largeur raisonnable", bouton.window().frame().size.width < 100)
+    AppHelper.callAfter(b.deplier, "batterie")
+    verifier("capsule Batterie", attendre(lambda: panneau.isVisible() and dans(
+        "choix + document.querySelector('#batterie').hidden") == "batteriefalse", 5))
+    time.sleep(3)
+    print("batterie :", dans("[...document.querySelectorAll('#chiffres div, #batterie')]"
+                             ".map(n => n.textContent).join(' | ')"))
+    capture("11-batterie")
+    c._batterie = lambda: {"pourcentage": 9, "secteur": False, "minutes": 21, "cycles": 143,
+                           "temperature": 31.2, "watts": -8.4}
+    AppHelper.callAfter(b.panneau.fermer)
+    verifier("alerte de batterie faible", attendre(lambda: b.bulle.ouverte(), 8))
+    time.sleep(0.6)
+    capture("12-batterie-faible")
+    AppHelper.callAfter(b.bulle.fermer)
+    del c._batterie
+    v.regler("chiffre", None)
+    v.regler("barre", ["cpu", "ram", "disque"])
+    verifier("retour à trois capsules", attendre(lambda: len(b.icone.cles) == 3, 5))
+
+
+def desinstallation(js):
+    maison, ident = os.path.expanduser("~"), "fr.essai.jetable"
+    dossier = os.path.join(maison, "Applications", "Essai Jetable.app")
+    lieux = {n: os.path.join(maison, "Library", *n.split("/")) for n in (
+        "Caches/" + ident, "Application Support/Essai Jetable")}
+    os.makedirs(os.path.join(dossier, "Contents", "MacOS"), exist_ok=True)
+    with open(os.path.join(dossier, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"CFBundleIdentifier": ident, "CFBundleShortVersionString": "2.0",
+                       "CFBundlePackageType": "APPL"}, f)
+    for lieu in lieux.values():
+        os.makedirs(lieu, exist_ok=True)
+        with open(os.path.join(lieu, "x"), "wb") as f:
+            f.write(os.urandom(300000))
+    debut = time.time()
+    js("document.querySelector('#t-applications').click()")
+    verifier("applications mesurées", attendre(
+        lambda: v.applications.etat()["etat"] == "fini", 200))
+    apps = v.applications.etat()["apps"]
+    print("applications en %d s :" % (time.time() - debut),
+          [(a["nom"], a["version"], round((a["octets"] or 0) / 1e6), a["ouverte"]) for a in apps])
+    noms = {a["nom"]: a["id"] for a in apps}
+    verifier("application de l'essai listée", "Essai Jetable" in noms)
+    verifier("ni Vigie ni Safari", not {"Vigie", "Safari"} & set(noms))
+    verifier("page remplie", attendre(lambda: js("document.querySelectorAll('#ap-liste li').length") == len(apps), 5))
+    verifier("icônes lues", attendre(lambda: js("document.querySelectorAll('#ap-liste img').length") > 0, 8))
+    time.sleep(3)
+    capture("13-applications")
+
+    js("void desinstaller('%s')" % noms["Essai Jetable"])
+    verifier("confirmation demandée", attendre(lambda: js("document.querySelector('#confirmer').open"), 8))
+    verifier("données non cochées", js("[...document.querySelectorAll('#confirmer input')].map(c => c.checked).join()"), "true,false")
+    verifier("rien ne bouge avant", os.path.isdir(dossier))
+    time.sleep(0.6)
+    capture("14-desinstaller")
+    js("document.querySelector('#confirmer .principal').click()")
+    verifier("application partie", attendre(lambda: not os.path.exists(dossier), 15))
+    verifier("cache parti", attendre(lambda: not os.path.exists(lieux["Caches/" + ident]), 5))
+    verifier("données gardées", os.path.exists(lieux["Application Support/Essai Jetable"]))
+    time.sleep(1)
+    print("message :", js("document.querySelector('#message').textContent"))
+    shutil.rmtree(lieux["Application Support/Essai Jetable"])
+
+    # Une vraie application signée, sur ces Mac jetables seulement.
+    vraies = [n for n in ("Firefox", "Google Chrome", "Microsoft Edge") if n in noms]
+    if os.environ.get("CI") and vraies:
+        chemin = v.applications.dossier(noms[vraies[0]])
+        infos = os.stat(chemin)
+        debut = time.time()
+        r = v.applications.desinstaller(noms[vraies[0]], True, False)
+        print("vraie application :", vraies[0], "propriétaire", infos.st_uid, "moi", os.getuid(),
+              "en %.1f s" % (time.time() - debut), r)
+        verifier("vraie application à la corbeille", r["ok"] and not os.path.exists(chemin))
+    js("document.querySelector('#t-direct').click()")
+
+
 def essai():
     js = v.principale.evaluate_js
     texte = lambda s: js("document.querySelector(%s).textContent" % json.dumps(s))  # noqa: E731
@@ -342,6 +431,9 @@ def essai():
     verifier("ouvrir l'app rouvre la fenêtre", attendre(lambda: p.isVisible(), 5))
     vraie_souris(bouton, w)
     nouveautes(bouton, w)
+    batterie_simulee(bouton, w)
+    desinstallation(js)
+    print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 
     couts()
     if os.environ.get("SANS_ANALYSE"):

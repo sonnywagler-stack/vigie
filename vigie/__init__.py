@@ -1,3 +1,3 @@
 """Vigie : l'état de votre Mac en direct."""
 
-VERSION = "1.3"
+VERSION = "1.4"

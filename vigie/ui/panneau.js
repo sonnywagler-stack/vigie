@@ -246,7 +246,8 @@ function lister() {
   if (choix === "disque") return montrer("Libérer de la place", [
     { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => api().ouvrir("stockage") },
     { cle: "nettoyer", texte: "Nettoyer les fichiers inutiles", valeur: "", action: () => api().ouvrir("nettoyage") },
-    ...(c?.volumes ?? []).slice(0, 1).map((v) => ({ cle: `volume ${v.nom}`, texte: v.nom, valeur: `${octets(v.disponible)} libres` }))]);
+    ...(c?.volumes?.length ? c.volumes.slice(0, 1).map((v) => ({ cle: `volume ${v.nom}`, texte: v.nom, valeur: `${octets(v.disponible)} libres` }))
+      : [{ cle: "applications", texte: "Désinstaller des applications", valeur: "", action: () => api().ouvrir("applications") }])]);
   if (choix === "net") return montrer("Applications sur le réseau", lignesApps(c?.applications ?? [], (a) => `↓ ${debit(a.recu)}  ↑ ${debit(a.envoye)}`),
     c?.applications ? "Aucun échange notable en ce moment." : "Mesure en cours…");
   if (choix === "batterie" && c?.accessoires?.length) return montrer("Batterie des accessoires", c.accessoires.slice(0, 3).map((a) => ({ cle: `accessoire ${a.nom}`, texte: a.nom, valeur: pct(a.pourcentage) })));
