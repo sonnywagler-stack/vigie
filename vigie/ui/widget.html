@@ -2,228 +2,54 @@
 <html lang="fr">
 <meta charset="utf-8">
 <title>Widget Vigie</title>
-<style>
-  /* Le verre vient de macOS : la page est transparente et suit le mode clair ou sombre. */
-  :root {
-    color-scheme: light dark;
-    --encre: rgb(0 0 0 / .88); --encre2: rgb(0 0 0 / .58); --trait: rgb(0 0 0 / .1); --survol: rgb(0 0 0 / .08);
-    --attention: #a85300; --critique: #c4141f;
-    --souple: cubic-bezier(.3, 1.25, .5, 1);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --encre: rgb(255 255 255 / .94); --encre2: rgb(255 255 255 / .7); --trait: rgb(255 255 255 / .13); --survol: rgb(255 255 255 / .13);
-      --attention: #ffb340; --critique: #ff7a80;
-    }
-  }
-  * { box-sizing: border-box; margin: 0; }
-  html, body { height: 100%; background: transparent; }
-  body { font: 13px/1.35 -apple-system, system-ui, sans-serif; color: var(--encre); cursor: default; overflow: hidden; user-select: none; -webkit-user-select: none; font-variant-numeric: tabular-nums; }
-  button { font: inherit; color: inherit; border: 0; background: none; padding: 0; text-align: inherit; }
-  :focus-visible { outline: 2px solid #1f74ff; outline-offset: 2px; }
-  [hidden] { display: none !important; }
-
-  main { height: 100%; padding: 14px 16px 12px; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 2px; height: 24px; margin-bottom: 12px; }
-  h1 { font-size: 13px; font-weight: 600; flex: 1; margin-left: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .voyant { width: 15px; height: 15px; flex: none; }
-  .voyant path { fill: #30c552; }
-  .voyant[data-niveau="attention"] path { fill: #ff9f0a; }
-  .voyant[data-niveau="critique"] path { fill: #ff4245; }
-  .voyant .signe { fill: none !important; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  header button { width: 26px; height: 26px; border-radius: 99px; display: grid; place-items: center; color: var(--encre2); transition: background .2s, transform .35s var(--souple); }
-  header button:hover { background: var(--survol); color: var(--encre); }
-  header button:active { transform: scale(.88); }
-  header button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-  #epingler[aria-pressed="true"] { color: var(--encre); }
-  #epingler[aria-pressed="true"] svg { fill: currentColor; }
-
-  #scene { position: relative; height: 184px; flex: none; }
-  #eau { position: absolute; left: -8px; top: -8px; width: calc(100% + 16px); height: 152px; pointer-events: none; }
-  .bac { position: absolute; top: 0; height: 100%; border-radius: 31px 31px 12px 12px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; white-space: nowrap; }
-  .bac::before { content: ""; position: absolute; inset: 0 0 48px; border-radius: 31px; }
-  .bac strong { font-size: 17px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
-  .bac small { font-size: 11px; color: var(--encre2); transition: color .25s; }
-  .bac[aria-pressed="true"] small { color: var(--encre); font-weight: 500; }
-  .bac[data-alerte="attention"] strong { color: var(--attention); }
-  .bac[data-alerte="critique"] strong { color: var(--critique); }
-  .sans-gl .bac::before { background: linear-gradient(0deg, var(--c1), var(--c2)) bottom / 100% var(--niveau, 0%) no-repeat var(--survol); }
-
-  #detail { position: relative; height: 85px; margin-top: 12px; border-top: 1px solid var(--trait); }
-  .ligne { position: absolute; left: 0; right: 0; top: 7px; height: 26px; display: flex; align-items: center; gap: 8px; transform: translateY(calc(var(--rang) * 26px)); transition: transform .45s var(--souple), opacity .2s; }
-  .ligne.naissante, .ligne.partante { opacity: 0; }
-  .ligne img, .ligne i { width: 18px; height: 18px; flex: none; }
-  .ligne i { display: grid; place-items: center; }
-  .ligne i::before { content: ""; width: 9px; height: 9px; border-radius: 99px; background: var(--c); }
-  .ligne span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ligne b { font-weight: 400; color: var(--encre2); }
-  button.ligne { width: 100%; }
-  button.ligne:hover span { text-decoration: underline; text-underline-offset: 3px; }
-
-  footer { margin-top: auto; padding-top: 9px; border-top: 1px solid var(--trait); display: flex; gap: 12px; font-size: 11px; color: var(--encre2); white-space: nowrap; }
-  footer :last-child { margin-left: auto; }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-</style>
+<link rel="stylesheet" href="panneau.css">
 <main>
   <header>
     <svg class="voyant" viewBox="0 0 18 18" aria-hidden="true"></svg>
     <h1>Lecture en cours…</h1>
     <button id="epingler" aria-pressed="false" title="Garder à l'écran" aria-label="Garder à l'écran"><svg viewBox="0 0 16 16"><path d="M5.300 2h5.400M6.200 2v4.200L4.300 8.700v1h7.400v-1L9.800 6.200V2M8 9.700V14"/></svg></button>
     <button id="ouvrir" title="Ouvrir Vigie" aria-label="Ouvrir Vigie"><svg viewBox="0 0 16 16"><path d="M9.500 2.500h4v4M13.500 2.500L8 8M6.500 3h-3a1 1 0 0 0-1 1v8.500a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1v-3"/></svg></button>
-    <button id="reglages" title="Réglages" aria-label="Réglages"><svg viewBox="0 0 16 16"><path d="M3.200 8h.01M8 8h.01M12.800 8h.01" stroke-width="2.200"/></svg></button>
+    <button id="regler" aria-pressed="false" title="Réglages" aria-label="Réglages"><svg viewBox="0 0 16 16"><path d="M2 5h6.200M12.300 5H14M2 11h1.700M7.800 11H14"/><circle cx="10.200" cy="5" r="2"/><circle cx="5.800" cy="11" r="2"/></svg></button>
   </header>
-  <div id="scene">
-    <canvas id="eau" aria-hidden="true"></canvas>
-    <button class="bac" id="cpu"><strong>–</strong><small>Processeur</small></button>
-    <button class="bac" id="ram"><strong>–</strong><small>Mémoire</small></button>
-    <button class="bac" id="disque"><strong>–</strong><small>Stockage</small></button>
-  </div>
-  <div id="detail"></div>
-  <footer><span id="recu"></span><span id="envoye"></span><span id="batterie"></span></footer>
+
+  <section id="direct">
+    <div id="scene">
+      <canvas id="eau" aria-hidden="true"></canvas>
+      <button class="bac" id="cpu"><strong>–</strong><small>Processeur</small></button>
+      <button class="bac" id="ram"><strong>–</strong><small>Mémoire</small></button>
+      <button class="bac" id="disque"><strong>–</strong><small>Stockage</small></button>
+      <button class="bac" id="batterie"><strong>–</strong><small>Batterie</small></button>
+      <button class="bac" id="net"><strong>–</strong><small>Réseau</small></button>
+    </div>
+    <div id="tete"><span id="lecture"></span>
+      <div id="etendues" role="group" aria-label="Durée de la courbe"><button data-minutes="2">2 min</button><button data-minutes="60">1 h</button><button data-minutes="1440">24 h</button></div>
+    </div>
+    <svg id="courbe" role="img" viewBox="0 0 312 58" preserveAspectRatio="none">
+      <defs><linearGradient id="voile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--c0)" stop-opacity=".3"/><stop offset="1" stop-color="var(--c0)" stop-opacity="0"/></linearGradient></defs>
+      <path class="repere" d="M0 .5H312M0 57.500H312"/>
+      <g id="traces"><path id="aire" fill="url(#voile)"/><path class="trace" id="trace1"/><path class="trace" id="trace0"/></g>
+      <g id="viseur" hidden><path class="fil" d="M0 0V58"/></g>
+    </svg>
+    <span id="echelle"></span>
+    <dl id="chiffres"></dl>
+    <h2 id="titre"></h2>
+    <div id="detail"></div>
+  </section>
+
+  <section id="options" hidden>
+    <h3 id="t-barre">Capsules dans la barre des menus</h3><div class="choix" id="o-barre" role="group" aria-labelledby="t-barre"></div>
+    <h3 id="t-chiffre">Chiffre à côté de l'icône</h3><div class="choix" id="o-chiffre" role="group" aria-labelledby="t-chiffre"></div>
+    <h3 id="t-alertes">Me prévenir en cas de problème</h3><div class="choix" id="o-alertes" role="group" aria-labelledby="t-alertes"></div>
+    <div class="bascules">
+      <label>Capsules en couleur<input type="checkbox" role="switch" id="o-couleur"></label>
+      <label>Ouvrir ce panneau avec ⌃⌥V<input type="checkbox" role="switch" id="o-raccourci"></label>
+      <label>Lancer Vigie à la connexion<input type="checkbox" role="switch" id="o-demarrage"></label>
+    </div>
+    <p id="mot" role="status"></p>
+    <footer><span id="version"></span><button class="lien" id="maj">Mettre à jour</button><button class="lien" id="quitter">Quitter Vigie</button></footer>
+  </section>
 </main>
 <script src="commun.js"></script>
 <script src="liquide.js"></script>
-<script>
-  // Les trois capsules de l'icône, en grand. Celle qu'on touche s'élargit et montre ce qui la remplit.
-  const CLES = ["cpu", "ram", "disque"], ETROIT = 62, VIDE = 10, TUBE = 136;
-  const scene = $("#scene"), boutons = CLES.map((c) => $("#" + c));
-  const eau = new Liquide($("#eau"), { bacs: CLES, zone: .01, marge: 8, nettete: 2, repos: 40, calme: 24, arrondi: 31, vide: .2 });
-  let choix = "cpu", epingle = false, derniere = null;
-
-  const largeurs = CLES.map(() => ({ p: ETROIT, v: 0 })), chiffres = CLES.map(() => ({ p: 0, v: 0, cible: null }));
-  eau.avant = (dt) => {
-    const large = scene.clientWidth - 2 * (ETROIT + VIDE);
-    CLES.forEach((c, i) => ressort(largeurs[i], c === choix ? large : ETROIT, dt || .016, 170, 20));
-    // Le rebond ne doit pas faire dépasser l'ensemble du panneau.
-    const k = (scene.clientWidth - 2 * VIDE) / largeurs.reduce((s, l) => s + l.p, 0);
-    let x = 0;
-    eau.bacs.forEach((b, i) => {
-      Object.assign(b, { x, l: largeurs[i].p * k, h: TUBE });
-      boutons[i].style.left = `${x}px`; boutons[i].style.width = `${b.l}px`;
-      x += b.l + VIDE;
-    });
-    chiffres.forEach((n, i) => {
-      if (n.cible === null) return;
-      ressort(n, n.cible, dt, 60, 15.500);
-      const t = pct(Math.max(0, Math.min(100, Math.abs(n.p - n.cible) < .3 ? n.cible : n.p))), f = $("strong", boutons[i]);
-      if (f.textContent !== t) f.textContent = t;
-    });
-  };
-  CLES.forEach((c, i) => { boutons[i].style.setProperty("--c1", LIQUIDES[c][1]); boutons[i].style.setProperty("--c2", LIQUIDES[c][2]); });
-
-  function remplir(i, valeur, agitation, profil) {
-    chiffres[i].cible = valeur;
-    boutons[i].style.setProperty("--niveau", `${valeur}%`);
-    boutons[i].dataset.alerte = derniere.alertes[CLES[i]] ?? "";
-    Object.assign(eau.bacs[i], { profil: profil ?? plat(valeur), agitation });
-  }
-
-  // --- Ce qui remplit la capsule choisie ---
-  const lignes = new Map(), fiches = new Map(), detail = $("#detail");
-  async function ficheDe(nom) {
-    if (fiches.has(nom)) return;
-    fiches.set(nom, null);
-    fiches.set(nom, await window.pywebview.api.icone(nom));
-    for (const l of lignes.values()) if (l.dataset.app === nom) habiller(l);
-  }
-  function habiller(l) {
-    const f = fiches.get(l.dataset.app);
-    if (!f) return;
-    $("span", l).textContent = f.nom;
-    const image = el("img", { alt: "" });
-    image.src = f.image;
-    $("i", l)?.replaceWith(image);
-  }
-  // `liste` : [{ cle, texte, valeur, app, action }]. Une ligne qui change de rang glisse à sa place.
-  function montrer(liste) {
-    const vues = new Set(liste.map((x) => x.cle));
-    for (const [cle, l] of lignes) if (!vues.has(cle)) { lignes.delete(cle); l.classList.add("partante"); setTimeout(() => l.remove(), 220); }
-    liste.forEach((x, rang) => {
-      let l = lignes.get(x.cle);
-      if (!l) {
-        l = el(x.action ? "button" : "div", { class: "ligne naissante", onclick: x.action }, el("i"), el("span", {}, x.texte), el("b"));
-        l.style.setProperty("--rang", rang);
-        l.style.setProperty("--c", LIQUIDES[choix][1]);
-        lignes.set(x.cle, l);
-        detail.append(l);
-        l.offsetWidth;
-        l.classList.remove("naissante");
-        if (x.app) { l.dataset.app = x.app; habiller(l); ficheDe(x.app); }
-      }
-      l.style.setProperty("--rang", rang);
-      if ($("b", l).textContent !== x.valeur) $("b", l).textContent = x.valeur;
-    });
-  }
-  function detailler() {
-    const m = derniere, d = m.disque;
-    if (choix === "disque") return montrer([
-      { cle: "libre", texte: "Libre", valeur: octets(d.disponible) },
-      { cle: "utilise", texte: "Utilisé", valeur: `${octets(d.utilise)} sur ${octets(d.total)}` },
-      { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => pywebview.api.ouvrir("disque") }]);
-    const champ = choix === "cpu" ? "cpu" : "memoire";
-    montrer(m.applications[champ].map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, texte: a.nom, valeur: choix === "cpu" ? pct(a.cpu) : memoire(a.memoire) })));
-  }
-  function choisir(c) {
-    choix = c;
-    CLES.forEach((n, i) => boutons[i].setAttribute("aria-pressed", n === c));
-    eau.reveiller(1800);
-    if (derniere) detailler();
-  }
-
-  suivre((m) => {
-    derniere = m;
-    voyant($(".voyant"), m.verdict.niveau);
-    $("h1").textContent = m.verdict.titre;
-    $("h1").title = m.verdict.detail;
-    remplir(0, m.cpu.total, .8 + m.cpu.total / 22, profilCoeurs(m.cpu.coeurs));
-    remplir(1, m.ram.pourcentage, { elevee: 3, critique: 5 }[m.ram.pression] ?? .9);
-    remplir(2, m.disque.pourcentage, .8);
-    detailler();
-    $("#recu").textContent = `Reçu ${debit(m.reseau.recu)}`;
-    $("#envoye").textContent = `Envoyé ${debit(m.reseau.envoye)}`;
-    $("#batterie").textContent = m.batterie ? `Batterie ${pct(m.batterie.pourcentage)}` : "";
-    $("#batterie").title = m.batterie ? etatBatterie(m.batterie) : "";
-  });
-
-  // --- Ouverture : le liquide se verse, les chiffres montent avec lui ---
-  function vider() {
-    if (epingle || immobile.matches) return;
-    for (const b of eau.bacs) { b.surface.fill(0); b.vitesse.fill(0); }
-    for (const n of chiffres) { n.p = 0; n.v = 0; }
-  }
-  document.addEventListener("visibilitychange", () => (document.hidden ? vider() : eau.reveiller(2600)));
-
-  // Appelée par Vigie. Épinglé, le panneau reste longtemps à l'écran : moins d'images, moins de batterie.
-  function etatEpingle(oui) {
-    epingle = oui;
-    Object.assign(eau, oui ? { repos: 24, calme: 8 } : { repos: 40, calme: 24 });
-    const b = $("#epingler"), titre = oui ? "Ranger dans la barre des menus" : "Garder à l'écran";
-    b.setAttribute("aria-pressed", oui); b.title = titre; b.setAttribute("aria-label", titre);
-  }
-  const lire = async () => etatEpingle((await pywebview.api.preferences()).epingle);
-  if (window.pywebview?.api?.preferences) lire(); else addEventListener("pywebviewready", lire, { once: true });
-
-  // --- Souris ---
-  const position = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  document.documentElement.addEventListener("pointerleave", () => eau.sortir());
-  // Tirer le panneau le détache de la barre des menus : ce n'est un clic que s'il n'a pas bougé.
-  let depart = null, tire = false;
-  document.addEventListener("pointerdown", (e) => {
-    depart = [e.screenX, e.screenY]; tire = false;
-    const [x, y] = position(e), i = eau.bacs.findIndex((b) => x >= b.x && x <= b.x + b.l);
-    if (i >= 0 && y > 0 && y < scene.clientHeight) eau.eclabousser(i, x, .7);
-  });
-  document.addEventListener("pointermove", (e) => {
-    eau.bouger(...position(e));
-    if (e.buttons && depart && Math.hypot(e.screenX - depart[0], e.screenY - depart[1]) > 6) tire = true;
-  });
-  document.addEventListener("pointerup", () => { if (tire) pywebview.api.epingler(true); depart = null; });
-  document.addEventListener("click", (e) => { if (tire && e.detail) { e.stopPropagation(); e.preventDefault(); } }, true);
-
-  CLES.forEach((c, i) => (boutons[i].onclick = () => choisir(c)));
-  $("#ouvrir").onclick = () => pywebview.api.ouvrir(choix);
-  $("#epingler").onclick = () => pywebview.api.epingler(!epingle);
-  $("#reglages").onclick = () => pywebview.api.menu();
-  choisir("cpu");
-</script>
+<script src="panneau.js"></script>
 </html>

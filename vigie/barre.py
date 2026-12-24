@@ -14,7 +14,7 @@ import Quartz
 from PyObjCTools import AppHelper
 from webview.platforms import cocoa
 
-from vigie import VERSION
+from vigie import VERSION, mesures, raccourci
 
 RAYON = 26          # arrondi du panneau
 ECART = 7           # entre la barre des menus et le panneau
@@ -34,15 +34,18 @@ def sans_mouvement():
 
 
 class VueIcone(AppKit.NSView):
-    """Trois réservoirs miniatures : processeur, mémoire, stockage.
+    """Un réservoir miniature par capsule choisie dans les réglages.
 
     Vigie donne seulement les niveaux. Le mouvement est confié à Core Animation,
     donc à la carte graphique : il ne coûte presque rien.
     """
 
     TUBE, PAS, HAUT = 5.0, 7.5, 15.0
-    LARGE = 2 * PAS + TUBE
-    COULEURS = {None: "labelColor", "attention": "systemOrangeColor", "critique": "systemRedColor"}
+    ALERTES = {"attention": "systemOrangeColor", "critique": "systemRedColor"}
+    TEINTES = {"cpu": 0x1F8BFF, "ram": 0xDB45E8, "disque": 0xFF7A33, "batterie": 0x22C985,
+               "net": 0x8B97FF}
+    MODELES = {"disque": "888 Go", "net": "↓ 88,8 Mo/s"}
+    texte = None
 
     def hitTest_(self, point):
         return None  # les clics vont au bouton de la barre des menus
@@ -52,11 +55,14 @@ class VueIcone(AppKit.NSView):
         self.colorer()  # la barre passe du clair au sombre selon le fond d'écran
 
     @objc.python_method
-    def construire(self):
+    def construire(self, cles, couleur):
+        """Peut être rappelée quand les réglages changent."""
         self.setWantsLayer_(True)
-        self.tubes, self.eaux = [], []
-        self.niveaux, self.alertes = [0.0] * 3, [None] * 3
-        for i in range(3):
+        for ancien in getattr(self, "tubes", []):
+            ancien.removeFromSuperlayer()
+        self.cles, self.couleur, self.tubes, self.eaux = cles, couleur, [], []
+        self.niveaux, self.alertes = [0.0] * len(cles), [None] * len(cles)
+        for i in range(len(cles)):
             tube = Quartz.CALayer.layer()
             tube.setFrame_(((i * self.PAS, 0), (self.TUBE, self.HAUT)))
             tube.setCornerRadius_(self.TUBE / 2)
@@ -70,6 +76,42 @@ class VueIcone(AppKit.NSView):
             self.tubes.append(tube)
             self.eaux.append(eau)
         self.colorer()
+
+    @objc.python_method
+    def ecrire(self, texte, cle):
+        """Écrit un chiffre à droite des capsules, ou rien. Renvoie la largeur totale.
+
+        Sa place est fixe : un chiffre qui change ne doit pas déplacer les icônes voisines.
+        """
+        large = (len(self.cles) - 1) * self.PAS + self.TUBE
+        if texte:
+            if not self.texte:
+                self.texte = AppKit.NSTextField.labelWithString_("")
+                self.texte.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(
+                    12, AppKit.NSFontWeightMedium))
+                self.addSubview_(self.texte)
+            tailles = []
+            for t in (self.MODELES.get(cle, "88\u202f%"), texte):
+                self.texte.setStringValue_(t)
+                self.texte.sizeToFit()
+                tailles.append(self.texte.frame().size)
+            haut = tailles[1].height
+            self.texte.setFrameOrigin_((large + 4, round(self.HAUT - haut) / 2))
+            large += 4 + math.ceil(max(t.width for t in tailles))
+        if self.texte:
+            self.texte.setHidden_(not texte)
+        self.setFrameSize_((large, self.HAUT))
+        return large
+
+    @objc.python_method
+    def _teinte(self, cle, alerte):
+        if alerte:
+            return getattr(AppKit.NSColor, self.ALERTES[alerte])()
+        if not self.couleur:
+            return AppKit.NSColor.labelColor()
+        t = self.TEINTES[cle]
+        return AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(
+            (t >> 16) / 255, (t >> 8 & 255) / 255, (t & 255) / 255, 1)
 
     @objc.python_method
     def _vague(self):
@@ -88,8 +130,8 @@ class VueIcone(AppKit.NSView):
             return
 
         def peindre():
-            for tube, eau, alerte in zip(self.tubes, self.eaux, self.alertes):
-                couleur = getattr(AppKit.NSColor, self.COULEURS[alerte])()
+            for cle, tube, eau, alerte in zip(self.cles, self.tubes, self.eaux, self.alertes):
+                couleur = self._teinte(cle, alerte)
                 tube.setBackgroundColor_(couleur.colorWithAlphaComponent_(0.28).CGColor())
                 eau.setFillColor_(couleur.CGColor())
         self.effectiveAppearance().performAsCurrentDrawingAppearance_(peindre)
@@ -132,6 +174,89 @@ class VueIcone(AppKit.NSView):
 # --- Le panneau -----------------------------------------------------------
 
 
+def _coins(rayon):
+    """Rectangle arrondi étirable."""
+    def dessiner(cadre):
+        AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(cadre, rayon, rayon).fill()
+        return True
+    cote = 2 * rayon + 1
+    image = AppKit.NSImage.imageWithSize_flipped_drawingHandler_((cote, cote), False, dessiner)
+    image.setCapInsets_((rayon, rayon, rayon, rayon))
+    image.setResizingMode_(AppKit.NSImageResizingModeStretch)
+    return image
+
+
+def poser_verre(fenetre, contenu, rayon):
+    """Le verre de macOS 26 si possible, sinon le flou des menus."""
+    cadre = fenetre.contentView().bounds()
+    contenu.setFrame_(cadre)
+    contenu.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+    try:
+        verre = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(cadre)
+        verre.setCornerRadius_(rayon)
+        verre.setContentView_(contenu)
+    except objc.nosuchclass_error:
+        verre = AppKit.NSVisualEffectView.alloc().initWithFrame_(cadre)
+        verre.setMaterial_(AppKit.NSVisualEffectMaterialPopover)
+        verre.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+        verre.setState_(AppKit.NSVisualEffectStateActive)
+        # Le masque arrondit aussi l'ombre de la fenêtre, et le calque son contenu.
+        verre.setMaskImage_(_coins(rayon))
+        verre.setWantsLayer_(True)
+        verre.layer().setCornerRadius_(rayon)
+        verre.layer().setMasksToBounds_(True)
+        verre.addSubview_(contenu)
+    fenetre.setContentView_(verre)
+
+
+def sous_icone(bouton, taille):
+    """Rectangle centré sous l'icône, ou en haut à droite si macOS la cache."""
+    icone = bouton.window().frame()
+    ecran = bouton.window().screen() or AppKit.NSScreen.mainScreen()
+    zone = ecran.visibleFrame()
+    droite = zone.origin.x + zone.size.width - taille.width - 8
+    x = icone.origin.x + (icone.size.width - taille.width) / 2
+    x = droite if _vigie.icone_visible() is False else max(zone.origin.x + 8, min(x, droite))
+    haut = min(icone.origin.y, zone.origin.y + zone.size.height) - ECART
+    return Foundation.NSMakeRect(x, haut - taille.height, taille.width, taille.height)
+
+
+def animer(duree, changements, fin=None):
+    def groupe(contexte):
+        contexte.setDuration_(duree)
+        contexte.setTimingFunction_(
+            Quartz.CAMediaTimingFunction.functionWithControlPoints____(0.2, 0.9, 0.3, 1))
+        changements()
+    AppKit.NSAnimationContext.runAnimationGroup_completionHandler_(groupe, fin or (lambda: None))
+
+
+def descendre(fenetre, arrivee):
+    """Fait apparaître une fenêtre en la faisant descendre de la barre des menus."""
+    AppHelper.callLater(0.05, fenetre.invalidateShadow)
+    if sans_mouvement():
+        fenetre.setFrame_display_(arrivee, False)
+        fenetre.setAlphaValue_(1)
+        fenetre.orderFrontRegardless()
+        return
+    fenetre.setFrame_display_(Foundation.NSOffsetRect(arrivee, 0, 10), False)
+    fenetre.setAlphaValue_(0)
+    fenetre.orderFrontRegardless()
+    animer(0.22, lambda: (fenetre.animator().setAlphaValue_(1),
+                          fenetre.animator().setFrame_display_(arrivee, True)))
+
+
+def disparaitre(fenetre):
+    if sans_mouvement():
+        fenetre.orderOut_(None)
+        return
+
+    def fini():
+        # La fenêtre a pu être rouverte pendant la disparition.
+        if fenetre.alphaValue() < 0.05:
+            fenetre.orderOut_(None)
+    animer(0.14, lambda: fenetre.animator().setAlphaValue_(0), fini)
+
+
 class Panneau:
     """Le widget : il descend de la barre des menus, ou reste épinglé à l'écran.
 
@@ -154,24 +279,7 @@ class Panneau:
         self._poser_verre(vue_web(fenetre))
 
     def _poser_verre(self, web):
-        """Le verre de macOS 26 si possible, sinon le flou des menus."""
-        cadre = self.n.contentView().bounds()
-        web.setFrame_(cadre)
-        web.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
-        try:
-            verre = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(cadre)
-            verre.setCornerRadius_(RAYON)
-            verre.setContentView_(web)
-        except objc.nosuchclass_error:
-            verre = AppKit.NSVisualEffectView.alloc().initWithFrame_(cadre)
-            verre.setMaterial_(AppKit.NSVisualEffectMaterialPopover)
-            verre.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
-            verre.setState_(AppKit.NSVisualEffectStateActive)
-            verre.setWantsLayer_(True)
-            verre.layer().setCornerRadius_(RAYON)
-            verre.layer().setMasksToBounds_(True)
-            verre.addSubview_(web)
-        self.n.setContentView_(verre)
+        poser_verre(self.n, web, RAYON)
         # Ce panneau n'est jamais la fenêtre active : sans cette zone, macOS ne lui
         # transmettrait pas les mouvements de la souris, et le liquide resterait inerte.
         web.addTrackingArea_(AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
@@ -183,27 +291,8 @@ class Panneau:
 
     def ouvrir(self, bouton):
         """Déplie le panneau sous l'icône."""
-        n, taille = self.n, self.n.frame().size
-        icone = bouton.window().frame()
-        ecran = bouton.window().screen() or AppKit.NSScreen.mainScreen()
-        zone = ecran.visibleFrame()
-        x = icone.origin.x + (icone.size.width - taille.width) / 2
-        x = max(zone.origin.x + 8, min(x, zone.origin.x + zone.size.width - taille.width - 8))
-        haut = min(icone.origin.y, zone.origin.y + zone.size.height) - ECART
-        arrivee = Foundation.NSMakeRect(x, haut - taille.height, taille.width, taille.height)
-
-        n.setLevel_(AppKit.NSPopUpMenuWindowLevel)
-        if sans_mouvement():
-            n.setFrame_display_(arrivee, False)
-            n.setAlphaValue_(1)
-            n.orderFrontRegardless()
-        else:
-            depart = Foundation.NSOffsetRect(arrivee, 0, 10)
-            n.setFrame_display_(depart, False)
-            n.setAlphaValue_(0)
-            n.orderFrontRegardless()
-            self._animer(0.22, lambda: (n.animator().setAlphaValue_(1),
-                                        n.animator().setFrame_display_(arrivee, True)))
+        self.n.setLevel_(AppKit.NSPopUpMenuWindowLevel)
+        descendre(self.n, sous_icone(bouton, self.n.frame().size))
         self._ecouter()
 
     def fermer(self):
@@ -212,24 +301,7 @@ class Panneau:
         self._taire()
         self.ferme_a = time.monotonic()
         self.sortie()
-        if sans_mouvement():
-            self.n.orderOut_(None)
-            return
-
-        def fini():
-            # Il a pu être rouvert pendant la disparition.
-            if self.n.alphaValue() < 0.05:
-                self.n.orderOut_(None)
-        self._animer(0.14, lambda: self.n.animator().setAlphaValue_(0), fini)
-
-    @staticmethod
-    def _animer(duree, changements, fin=None):
-        def groupe(contexte):
-            contexte.setDuration_(duree)
-            contexte.setTimingFunction_(
-                Quartz.CAMediaTimingFunction.functionWithControlPoints____(0.2, 0.9, 0.3, 1))
-            changements()
-        AppKit.NSAnimationContext.runAnimationGroup_completionHandler_(groupe, fin or (lambda: None))
+        disparaitre(self.n)
 
     def _ecouter(self):
         """Un clic ailleurs referme le panneau, comme un menu."""
@@ -289,11 +361,101 @@ def ramener(fenetre):
         borner(cadre.origin.y, cadre.size.height, zone.origin.y, zone.size.height)))
 
 
+# --- La bulle d'alerte ------------------------------------------------------
+
+
+class VueBulle(AppKit.NSView):
+    def acceptsFirstMouse_(self, evenement):
+        return True
+
+    def hitTest_(self, point):
+        return self if objc.super(VueBulle, self).hitTest_(point) else None
+
+    def mouseUp_(self, evenement):
+        self.cliquee()
+
+
+class Bulle:
+    """Un court message sous l'icône, qui s'efface seul. Un clic ouvre le panneau."""
+
+    DUREE = 9
+
+    def __init__(self, cliquee):
+        self._cliquee = cliquee
+        self._numero = 0
+        self.n = None
+
+    def montrer(self, bouton, niveau, titre, detail, cle):
+        self.fermer()
+        self._numero += 1
+        textes = []
+        for texte, taille, gras, couleur in (
+                (titre, 13, AppKit.NSFontWeightSemibold, AppKit.NSColor.labelColor()),
+                (detail, 11, AppKit.NSFontWeightRegular, AppKit.NSColor.secondaryLabelColor())):
+            if texte:
+                t = AppKit.NSTextField.labelWithString_(texte)
+                t.setFont_(AppKit.NSFont.systemFontOfSize_weight_(taille, gras))
+                t.setTextColor_(couleur)
+                t.sizeToFit()
+                textes.append(t)
+        large = min(340, max(t.frame().size.width for t in textes)) + 58
+        haut = sum(t.frame().size.height for t in textes) + 20
+
+        n = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            ((0, 0), (large, haut)),
+            AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel,
+            AppKit.NSBackingStoreBuffered, False)
+        n.setReleasedWhenClosed_(False)
+        n.setOpaque_(False)
+        n.setBackgroundColor_(AppKit.NSColor.clearColor())
+        n.setHasShadow_(True)
+        n.setHidesOnDeactivate_(False)
+        n.setLevel_(AppKit.NSPopUpMenuWindowLevel)
+        n.setCollectionBehavior_(AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+                                 | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+                                 | AppKit.NSWindowCollectionBehaviorStationary)
+        vue = VueBulle.alloc().initWithFrame_(((0, 0), (large, haut)))
+        vue.cliquee = lambda: (self.fermer(), self._cliquee(cle))
+        signe = AppKit.NSImageView.imageViewWithImage_(
+            AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+                "exclamationmark.triangle.fill", None))
+        signe.setContentTintColor_(getattr(AppKit.NSColor, VueIcone.ALERTES[niveau])())
+        signe.setSymbolConfiguration_(
+            AppKit.NSImageSymbolConfiguration.configurationWithPointSize_weight_(
+                17, AppKit.NSFontWeightMedium))
+        signe.setFrame_(((14, (haut - 24) / 2), (24, 24)))
+        vue.addSubview_(signe)
+        y = haut - 10
+        for t in textes:
+            y -= t.frame().size.height
+            t.setFrame_(((46, y), (large - 58, t.frame().size.height)))
+            t.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+            vue.addSubview_(t)
+        poser_verre(n, vue, min(22, haut / 2))
+        self.n = n
+        descendre(n, sous_icone(bouton, n.frame().size))
+        AppKit.NSAccessibilityPostNotificationWithUserInfo(
+            n, AppKit.NSAccessibilityAnnouncementRequestedNotification,
+            {AppKit.NSAccessibilityAnnouncementKey: "%s. %s" % (titre, detail),
+             AppKit.NSAccessibilityPriorityKey: AppKit.NSAccessibilityPriorityHigh})
+        AppHelper.callLater(self.DUREE, self._expirer, self._numero)
+
+    def _expirer(self, numero):
+        if numero == self._numero:  # une bulle plus récente garde son propre délai
+            self.fermer()
+
+    def ouverte(self):
+        return bool(self.n and self.n.isVisible())
+
+    def fermer(self):
+        if self.ouverte():
+            disparaitre(self.n)
+
+
 # --- L'élément de la barre des menus --------------------------------------
 
 
 class BarreMenus(AppKit.NSObject):
-    LARGEUR = VueIcone.LARGE + 2  # macOS ajoute lui-même 16 points de marge
     vue = None  # l'icône est-elle réellement affichée ? None tant qu'on l'ignore
 
     def preparer(self):
@@ -305,37 +467,32 @@ class BarreMenus(AppKit.NSObject):
             reglages.setFloat_forKey_(320, cle)
 
         self.element = AppKit.NSStatusBar.systemStatusBar().statusItemWithLength_(
-            self.LARGEUR)
+            AppKit.NSVariableStatusItemLength)
         self.element.setAutosaveName_("VigieIcone")
         self.element.setVisible_(True)
         bouton = self.element.button()
-        bouton.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(
-            12, AppKit.NSFontWeightMedium))
-        # Une image vide réserve la place de l'icône, dessinée par-dessus.
-        self.vide = AppKit.NSImage.alloc().initWithSize_((VueIcone.LARGE, VueIcone.HAUT))
-        self.vide.setTemplate_(True)
-        bouton.setImage_(self.vide)
-        self.icone = VueIcone.alloc().initWithFrame_(((0, 0), (VueIcone.LARGE, VueIcone.HAUT)))
-        self.icone.construire()
+        bouton.setImagePosition_(AppKit.NSImageOnly)
+        self.icone = VueIcone.alloc().initWithFrame_(((0, 0), (20, VueIcone.HAUT)))
         bouton.addSubview_(self.icone)
+        self.dessiner()
         bouton.setTarget_(self)
         bouton.setAction_("cliquer:")
         bouton.sendActionOn_(AppKit.NSEventMaskLeftMouseDown | AppKit.NSEventMaskRightMouseDown)
-        self.placer()
 
         self.menu = menu = AppKit.NSMenu.alloc().init()
         self.resume = self._ajouter(menu, "Lecture en cours…", None)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._ajouter(menu, "Ouvrir Vigie", "ouvrir:")
         self.epingle = self._ajouter(menu, "Épingler le widget à l'écran", "basculerEpingle:")
-        self.chiffres = self._ajouter(menu, "Afficher le processeur en chiffres",
-                                      "basculerChiffres:")
-        self.demarrage = self._ajouter(menu, "Ouvrir à la connexion", "basculerDemarrage:")
+        self._ajouter(menu, "Réglages…", "reglages:")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         self._ajouter(menu, "Quitter Vigie", "quitter:")
 
         self.panneau = Panneau(_vigie.widget)
         self.panneau.sortie = lambda: bouton.highlight_(False)
+        self.veilleur = mesures.Veilleur(_vigie.prefs["signalees"])
+        self.bulle = Bulle(self.deplier)
+        self.appliquer("raccourci")
         if _vigie.prefs["epingle"]:
             self.panneau.epingler(True)
         self.cocher()
@@ -350,19 +507,39 @@ class BarreMenus(AppKit.NSObject):
     @objc.python_method
     def cocher(self):
         self.epingle.setState_(int(_vigie.prefs["epingle"]))
-        self.chiffres.setState_(int(_vigie.prefs["chiffres"]))
-        self.demarrage.setState_(int(_vigie.au_demarrage()))
 
     @objc.python_method
-    def placer(self):
-        """Aligne l'icône dessinée sur la place réservée dans le bouton."""
-        bouton = self.element.button()
-        texte = _vigie.prefs["chiffres"]
-        self.element.setLength_(
-            AppKit.NSVariableStatusItemLength if texte else self.LARGEUR)
-        bouton.setImagePosition_(AppKit.NSImageLeft if texte else AppKit.NSImageOnly)
-        if not texte:
-            bouton.setTitle_("")
+    def dessiner(self):
+        """Refait l'icône selon les réglages. Un Mac sans batterie n'a pas sa capsule."""
+        m = _vigie.collecteur.instantane()
+        cles = [c for c in _vigie.prefs["barre"] if not m or m["niveaux"][c] is not None]
+        self.icone.construire(cles or ["cpu"], _vigie.prefs["couleur"])
+        self.placer(m and mesures.chiffre(m, _vigie.prefs["chiffre"]))
+
+    @objc.python_method
+    def appliquer(self, reglage):
+        """Un réglage vient de changer."""
+        if reglage == "raccourci":
+            if not _vigie.prefs["raccourci"]:
+                raccourci.desactiver()
+            elif not raccourci.activer(lambda: AppHelper.callAfter(self.basculer)):
+                _vigie.prefs["raccourci"] = False
+            return
+        if reglage in ("barre", "couleur"):
+            self.dessiner()
+        m = _vigie.collecteur.instantane()
+        if m:
+            self._ecrire(m)
+
+    @objc.python_method
+    def placer(self, titre):
+        """Réserve la place de l'icône et de son chiffre, puis la pose dessus."""
+        self.titre, bouton = titre, self.element.button()
+        large = self.icone.ecrire(titre, _vigie.prefs["chiffre"])
+        vide = AppKit.NSImage.alloc().initWithSize_((large, VueIcone.HAUT))
+        vide.setTemplate_(True)
+        bouton.setImage_(vide)
+        self.element.setLength_(large + 2)  # macOS ajoute lui-même 16 points de marge
         bouton.layoutSubtreeIfNeeded()
         place = bouton.cell().imageRectForBounds_(bouton.bounds())
         self.icone.setFrameOrigin_((
@@ -377,8 +554,10 @@ class BarreMenus(AppKit.NSObject):
     @objc.python_method
     def _ecrire(self, m):
         cpu, ram, disque = m["cpu"]["total"], m["ram"]["pourcentage"], m["disque"]["pourcentage"]
-        self.icone.remplir([cpu / 100, ram / 100, disque / 100],
-                           [m["alertes"][c] for c in ("cpu", "ram", "disque")])
+        if "batterie" in self.icone.cles and m["niveaux"]["batterie"] is None:
+            self.dessiner()
+        self.icone.remplir([(m["niveaux"][c] or 0) / 100 for c in self.icone.cles],
+                           [m["alertes"][c] for c in self.icone.cles])
         self.vue = self.visible()
         bouton = self.element.button()
         lu = "Processeur %d %%, mémoire %d %%, stockage %d %%" % (cpu, ram, disque)
@@ -386,9 +565,16 @@ class BarreMenus(AppKit.NSObject):
         bouton.setAccessibilityLabel_("Vigie. " + lu)
         self.resume.setTitle_("%s, %d Go libres" % (
             m["verdict"]["titre"], m["disque"]["disponible"] / 1e9))
-        if _vigie.prefs["chiffres"]:
-            bouton.setTitle_(" %d\u202f%%" % cpu)
-            self.placer()
+        titre = mesures.chiffre(m, _vigie.prefs["chiffre"])
+        if titre != self.titre:
+            self.placer(titre)
+
+        urgentes = {c: u for c, u in mesures.urgences(m).items() if c in _vigie.prefs["alertes"]}
+        cle = self.veilleur.examiner(urgentes, time.time())
+        if cle:
+            _vigie.prefs["signalees"] = self.veilleur.signalees
+            if not self.panneau.ouvert():
+                self.bulle.montrer(bouton, *urgentes[cle], cle=cle)
 
     # Actions
 
@@ -398,8 +584,16 @@ class BarreMenus(AppKit.NSObject):
                 evenement.type() == AppKit.NSEventTypeRightMouseDown
                 or evenement.modifierFlags() & AppKit.NSEventModifierFlagControl):
             self.panneau.fermer()
-            self.montrer_menu()
+            self.cocher()
+            # Le menu n'est attaché que le temps du clic droit : le clic gauche ouvre le panneau.
+            self.element.setMenu_(self.menu)
+            bouton.performClick_(None)
+            self.element.setMenu_(None)
             return
+        self.basculer()
+
+    @objc.python_method
+    def basculer(self):
         # Le clic qui vient de refermer le panneau ne doit pas le rouvrir.
         if self.panneau.ouvert() and self.panneau.n.alphaValue() > 0.9:
             if self.panneau.epingle:
@@ -407,25 +601,27 @@ class BarreMenus(AppKit.NSObject):
             else:
                 self.panneau.fermer()
         elif time.monotonic() - self.panneau.ferme_a > 0.3:
-            self.panneau.ouvrir(bouton)
+            self.deplier()
+
+    @objc.python_method
+    def deplier(self, vue=None):
+        """Ouvre le panneau, sur une capsule ou sur les réglages."""
+        self.bulle.fermer()
+        if not self.panneau.ouvert():
+            self.panneau.ouvrir(self.element.button())
             AppHelper.callLater(0.05, self._allumer)
+        if vue:
+            self._dire_au_panneau("montrerVue('%s')" % vue)
+
+    @objc.python_method
+    def _dire_au_panneau(self, script):
+        # evaluate_js attend le fil principal : il faut l'appeler d'ailleurs.
+        threading.Thread(target=_vigie.widget.evaluate_js, args=(script,), daemon=True).start()
 
     @objc.python_method
     def _allumer(self):
         if self.panneau.ouvert() and not self.panneau.epingle:
             self.element.button().highlight_(True)
-
-    @objc.python_method
-    def montrer_menu(self, souris=False):
-        self.cocher()
-        if souris:  # depuis le panneau : à l'endroit du clic
-            self.menu.popUpMenuPositioningItem_atLocation_inView_(
-                None, AppKit.NSEvent.mouseLocation(), None)
-            return
-        # Le menu n'est attaché que le temps du clic droit : le clic gauche ouvre le panneau.
-        self.element.setMenu_(self.menu)
-        self.element.button().performClick_(None)
-        self.element.setMenu_(None)
 
     def ouvrir_(self, _):
         _vigie.ouvrir()
@@ -433,12 +629,8 @@ class BarreMenus(AppKit.NSObject):
     def basculerEpingle_(self, _):
         _vigie.epingler(not _vigie.prefs["epingle"])
 
-    def basculerChiffres_(self, _):
-        _vigie.prefs["chiffres"] = not _vigie.prefs["chiffres"]
-        self.placer()
-
-    def basculerDemarrage_(self, _):
-        _vigie.regler_demarrage(not _vigie.au_demarrage())
+    def reglages_(self, _):
+        self.deplier("reglages")
 
     def quitter_(self, _):
         AppKit.NSApp.terminate_(None)
@@ -448,9 +640,7 @@ class BarreMenus(AppKit.NSObject):
     @objc.python_method
     def epingler(self, actif):
         self.panneau.epingler(actif)
-        # evaluate_js attend le fil principal : il faut l'appeler d'ailleurs.
-        threading.Thread(target=_vigie.widget.evaluate_js, daemon=True, args=(
-            "etatEpingle(%s)" % ("true" if actif else "false"),)).start()
+        self._dire_au_panneau("etatEpingle(%s)" % ("true" if actif else "false"))
 
     @objc.python_method
     def visible(self):
@@ -499,7 +689,28 @@ def fiche_application(dossier):
     with objc.autorelease_pool():
         nom = Foundation.NSFileManager.defaultManager().displayNameAtPath_(dossier)
         return {"nom": nom[:-4] if nom.endswith(".app") else nom,
-                "image": icone_application(dossier)}
+                "image": icone_application(dossier),
+                "quittable": _application_ouverte(dossier) is not None}
+
+
+def _application_ouverte(dossier):
+    """L'application en cours, sauf Vigie, le Finder et les services sans fenêtre."""
+    for a in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+        adresse = a.bundleURL()
+        # Safari vit à deux adresses à la fois : seul le nom du dossier est sûr.
+        if (adresse and os.path.basename(adresse.path()) == os.path.basename(dossier)
+                and a.activationPolicy() == AppKit.NSApplicationActivationPolicyRegular
+                and a.bundleIdentifier() != "com.apple.finder"
+                and a.processIdentifier() != os.getpid()):
+            return a
+    return None
+
+
+def quitter_application(dossier):
+    """Comme Cmd+Q : l'application peut proposer d'enregistrer, ou refuser."""
+    with objc.autorelease_pool():
+        a = _application_ouverte(dossier)
+        return bool(a and a.terminate())
 
 
 # --- Installation ---------------------------------------------------------

@@ -1,5 +1,6 @@
 """Lancer avec : python3 -m unittest discover tests"""
 
+import json
 import os
 import plistlib
 import subprocess
@@ -82,11 +83,110 @@ class Lecture(unittest.TestCase):
         self.assertEqual(mesures.application("/usr/bin/x", "com.apple.WebKit.GPU")[0], "Pages web")
         self.assertEqual(mesures.application(None, "python3.11")[0], "python3.11")
 
+    def test_debits_par_application(self):
+        """Les deux formats de nettop, avec ou sans colonne d'heure."""
+        avant = mesures.lire_nettop(",bytes_in,bytes_out,\nGoogle Chrome H.41,1000,50,\n"
+                                    "Spotify.7,0,0,\nlaunchd.1,5,5,\n")
+        apres = mesures.lire_nettop("time,,bytes_in,bytes_out,\n12:00:01.123456,Google Chrome H"
+                                    ".41,401000,20050,\n12:00:01.123456,Spotify.7,6000,0,\n"
+                                    "12:00:01.123456,launchd.1,5,5,\n")
+        self.assertEqual(avant[41], (1000, 50))
+        self.assertEqual(mesures.debits_par_application(
+            avant, apres, 2, {41: "Google Chrome", 7: "Spotify", 1: "launchd"}),
+            [{"nom": "Google Chrome", "recu": 200000, "envoye": 10000},
+             {"nom": "Spotify", "recu": 3000, "envoye": 0}])
+
+    def test_batterie_des_accessoires(self):
+        brut = json.dumps({"SPBluetoothDataType": [{"device_connected": [
+            {"AirPods Pro": {"device_batteryLevelCase": "10%", "device_batteryLevelLeft": "90%",
+                             "device_batteryLevelRight": "70%"}},
+            {"Magic Mouse": {"device_batteryLevelMain": "55%"}},
+            {"Enceinte": {"device_minorType": "Speaker"}}]}]})
+        self.assertEqual(mesures.lire_accessoires(brut), [
+            {"nom": "AirPods Pro", "pourcentage": 70}, {"nom": "Magic Mouse", "pourcentage": 55}])
+        self.assertEqual(mesures.lire_accessoires(b""), [])
+
+    def test_liaison(self):
+        ports = ("\nHardware Port: Ethernet Adapter (en4)\nDevice: en4\nEthernet Address: x\n"
+                 "\nHardware Port: Wi-Fi\nDevice: en0\nEthernet Address: y\n")
+        self.assertEqual(mesures.lire_liaison("  interface: en0\n", ports), ("en0", "Wi-Fi"))
+        self.assertEqual(mesures.lire_liaison("  interface: utun4\n", ports), ("utun4", "VPN"))
+        self.assertEqual(mesures.lire_liaison("route: not in table", ports), (None, None))
+
+    def test_niveau_du_reseau(self):
+        self.assertEqual([round(mesures.niveau_debit(v)) for v in (0, 900, 1e4, 1e6, 1e8, 1e9)],
+                         [0, 0, 20, 60, 100, 100])
+
+    def test_chiffre_a_cote_de_l_icone(self):
+        m = {"disque": {"disponible": 131e9}, "reseau": {"recu": 1.84e6},
+             "niveaux": {"cpu": 15.6, "batterie": None}}
+        self.assertEqual([mesures.chiffre(m, c) for c in ("cpu", "disque", "net", "batterie", None)],
+                         ["15\u202f%", "131 Go", "↓ 1,8 Mo/s", None, None])
+        m["reseau"]["recu"] = 400
+        self.assertEqual(mesures.chiffre(m, "net"), "↓ 0 Ko/s")
+
+    def test_journal_d_une_journee(self):
+        with tempfile.TemporaryDirectory() as d:
+            heure = [1_000_000 * 60.0]
+            fichier = os.path.join(d, "sous", "historique.json")
+            j = mesures.Journal(fichier, lambda: heure[0])
+            for cpu in (10, 30):
+                j.ajouter({"cpu": cpu, "ram": 50})
+            heure[0] += 60
+            j.ajouter({"cpu": 40})
+            heure[0] += 180  # le Mac a dormi deux minutes
+            j.ajouter({"cpu": 60})
+            s = j.serie(["cpu", "ram"], 5)
+            self.assertEqual(s["valeurs"]["cpu"], [20, 40, None, None, 60])
+            self.assertEqual(s["valeurs"]["ram"], [50, None, None, None, None])
+            self.assertEqual((s["debut"], s["pas"]), (1_000_000 * 60, 60))
+            jour = j.serie(["cpu"], 1440)
+            self.assertEqual((len(jour["valeurs"]["cpu"]), jour["valeurs"]["cpu"][-1]), (288, 40))
+            j.enregistrer()
+            # Relu à l'ouverture suivante, puis oublié après 24 heures.
+            j = mesures.Journal(fichier, lambda: heure[0])
+            self.assertEqual(j.serie(["cpu"], 5)["valeurs"]["cpu"][:2], [20, 40])
+            heure[0] += 86400
+            for _ in range(2):
+                j.ajouter({"cpu": 1})
+                heure[0] += 60
+            self.assertEqual(len(j._minutes), 1)
+            with open(fichier, "w") as f:
+                f.write("{abîmé")
+            self.assertEqual(mesures.Journal(fichier).serie(["cpu"], 5)["valeurs"]["cpu"],
+                             [None] * 5)
+
+    def test_veilleur_previent_sans_insister(self):
+        v, grave, moyen = mesures.Veilleur(), {"ram": ("critique", "", "")}, {
+            "batterie": ("attention", "", "")}
+        self.assertEqual(v.examiner(grave, 10_000), "ram")
+        self.assertIsNone(v.examiner(grave, 10_001))
+        self.assertIsNone(v.examiner({}, 10_002))
+        self.assertIsNone(v.examiner(grave, 10_003))       # revenu trop vite
+        v.examiner({}, 12_000)
+        self.assertEqual(v.examiner(grave, 12_001), "ram")
+        self.assertEqual(v.examiner(moyen, 12_002), "batterie")
+        pire = {"batterie": ("critique", "", "")}
+        self.assertEqual(v.examiner(pire, 12_003), "batterie")  # s'aggrave : on prévient
+        self.assertIsNone(v.examiner(pire, 12_004))
+
+    def test_urgences(self):
+        m = {"ram": {"pression": "elevee"}, "thermique": 0, "historique": {"cpu": [95] * 60},
+             "disque": {"disponible": 40e9, "total": 1000e9},
+             "batterie": {"secteur": False, "pourcentage": 12, "minutes": 25},
+             "applications": {"cpu": [{"nom": "Figma"}], "memoire": []}}
+        self.assertEqual(mesures.urgences(m), {
+            "disque": ("critique", "Stockage presque plein", "Il reste 40 Go."),
+            "batterie": ("attention", "Batterie faible", "Il reste 12 %, soit 25 min.")})
+        m["historique"]["cpu"] = [95] * 120
+        self.assertEqual(mesures.urgences(m)["cpu"][2], "Figma est l'application la plus active.")
+
     def test_alertes_par_reservoir(self):
         m = {"ram": {"pression": "elevee"}, "disque": {"disponible": 4, "total": 100},
              "thermique": 0, "historique": {"cpu": [95.0] * 20}}
         self.assertEqual(mesures.alertes(m),
-                         {"cpu": "attention", "ram": "attention", "disque": "critique"})
+                         {"cpu": "attention", "ram": "attention", "disque": "critique",
+                          "batterie": None, "net": None})
         m = {"ram": {"pression": "normale"}, "disque": {"disponible": 40, "total": 100},
              "thermique": None, "historique": {"cpu": [95.0] * 3}}
         self.assertEqual(set(mesures.alertes(m).values()), {None})

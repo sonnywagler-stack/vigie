@@ -84,6 +84,12 @@ def couts():
         ["vm_stat"], stdout=subprocess.PIPE)), "directe", cout(lambda: mesures.commande("vm_stat")))
 
 
+def capture(nom):
+    """Photo de l'écran, seulement si CAPTURES donne un dossier."""
+    if os.environ.get("CAPTURES"):
+        subprocess.run(["screencapture", "-x", os.path.join(os.environ["CAPTURES"], nom + ".png")])
+
+
 def vraie_souris(bouton, panneau):
     """De vrais clics, si ce Mac autorise l'essai à piloter la souris."""
     import Quartz
@@ -118,6 +124,126 @@ def vraie_souris(bouton, panneau):
     time.sleep(1)
     clic(300, haut - 200)
     verifier("clic réel ailleurs : fermeture", attendre(lambda: not panneau.isVisible(), 5))
+
+
+def nouveautes(bouton, panneau):
+    """Réglages, alertes, réseau, historique, fermeture d'une application."""
+    b, dans = v._barre, v.widget.evaluate_js
+    AppHelper.callAfter(b.deplier, "reglages")
+    verifier("les réglages s'ouvrent", attendre(
+        lambda: panneau.isVisible() and dans("document.querySelector('h1').textContent") == "Réglages"
+        and dans("document.querySelectorAll('#o-barre button').length") == 5, 5))
+    pied = dans("document.querySelector('#options footer').getBoundingClientRect().bottom + ' ' + innerHeight")
+    print("bas des réglages, hauteur du panneau :", pied)
+    verifier("réglages entiers", float(pied.split()[0]) <= float(pied.split()[1]) - 8)
+    capture("5-reglages")
+    etroite = bouton.window().frame().size.width
+    dans("document.querySelector('#o-barre [data-cle=net]').click()")
+    verifier("capsule réseau ajoutée", attendre(lambda: b.icone.cles[-1:] == ["net"], 5))
+    dans("document.querySelector('#o-couleur').click()")
+    verifier("icône en couleur", attendre(lambda: b.icone.couleur, 5))
+    dans("document.querySelector('#o-chiffre [data-cle=net]').click()")
+    verifier("débit dans la barre", attendre(lambda: "o/s" in (b.titre or ""), 5))
+    time.sleep(1.5)
+    print("largeur :", etroite, "puis", bouton.window().frame().size.width, repr(b.titre))
+    capture("6-icone")
+    places = []
+    for recu in (0, 12.3e6, 456e3):
+        m = dict(v.collecteur.instantane(), reseau={"recu": recu, "envoye": 0})
+        fait = []
+        AppHelper.callAfter(lambda: fait.append((
+            b._ecrire(m), bouton.window().frame().size.width, b.icone.frame().origin.x,
+            b.titre, b.icone.frame().size.width, b.icone.texte.frame().size.width)[1:]))
+        attendre(lambda: fait, 5)
+        print("chiffre dans la barre (élément, départ, texte, icône, chiffre) :", fait[0])
+        places.append(fait[0][:2])
+    verifier("le chiffre ne fait pas bouger la barre", len(set(places)) == 1)
+    capture("6-chiffre")
+    dans("document.querySelector('#o-chiffre [data-cle=\"\"]').click()")
+    verifier("puis sans", attendre(lambda: not b.titre and bouton.window().frame().size.width < 53, 5))
+    dans("document.querySelector('#o-demarrage').click()")
+    verifier("ouverture à la connexion", attendre(v.au_demarrage, 5))
+    dans("document.querySelector('#o-demarrage').click()")
+    verifier("puis annulée", attendre(lambda: not v.au_demarrage(), 5))
+
+    c = v.collecteur
+    for cle in ("net", "disque", "batterie"):
+        debut = time.time()
+        d = c.details(cle)
+        if cle == "net":
+            d = dict(d, adresse=bool(d["adresse"]))
+        print("détails", cle, "en %.1f s :" % (time.time() - debut), json.dumps(d, ensure_ascii=False))
+    verifier("connexion reconnue", c.details("net")["liaison"])
+    AppHelper.callAfter(b.deplier, "net")
+    subprocess.Popen(["curl", "-sL", "--limit-rate", "2M", "--max-time", "14", "-o", "/dev/null",
+                      "https://nodejs.org/dist/v22.11.0/node-v22.11.0.pkg"])
+    verifier("applications sur le réseau", attendre(lambda: "curl" in (
+        dans("document.querySelector('#detail').textContent") or ""), 15))
+    print("réseau :", dans("document.querySelector('#detail').innerText + ' | ' + "
+                           "document.querySelector('#chiffres').children.length"))
+    capture("7-reseau")
+    dans("montrerVue('disque')")
+    time.sleep(2)
+    capture("8-stockage")
+    dans("montrerVue('cpu'); etendre(60)")
+    verifier("courbe d'une heure", attendre(lambda: dans("passe?.valeurs.cpu?.filter(x => x != null).length ?? 0") > 1, 70))
+    c.journal.enregistrer()
+    verifier("historique enregistré", os.path.getsize(os.path.join(app.DONNEES, "historique.json")) > 20)
+    capture("9-heure")
+    print("erreurs du panneau :", dans("JSON.stringify(erreurs)"))
+    AppHelper.callAfter(b.panneau.fermer)
+    attendre(lambda: not panneau.isVisible(), 5)
+
+    # Une fausse urgence, donnée par le même chemin que les vraies.
+    vraies = mesures.urgences
+    mesures.urgences = lambda m: {"ram": ("critique", "Mémoire saturée", "Essai en occupe le plus.")}
+    verifier("la bulle d'alerte descend", attendre(lambda: b.bulle.ouverte(), 5))
+    time.sleep(0.6)
+    capture("10-alerte")
+    AppHelper.callAfter(b.bulle.n.contentView().hitTest_((60, 20)).mouseUp_, None)
+    verifier("un clic dessus ouvre la mémoire", attendre(
+        lambda: panneau.isVisible() and dans("choix") == "ram", 5))
+    verifier("et la bulle s'efface", attendre(lambda: not b.bulle.ouverte(), 5))
+    time.sleep(2)
+    verifier("sans se répéter", not b.bulle.ouverte())
+    mesures.urgences = vraies
+    AppHelper.callAfter(b.panneau.fermer)
+    attendre(lambda: not panneau.isVisible(), 5)
+
+    subprocess.run(["open", "-g", "-a", "Calculator"])
+    verifier("Calculette vue", attendre(lambda: c.dossier_application("Calculator"), 25))
+    dossier = c.dossier_application("Calculator")
+    fiche = barre.fiche_application(dossier)
+    print("fiche :", fiche["nom"], len(fiche["image"]), fiche["quittable"])
+    verifier("quittable", fiche["quittable"])
+    verifier("Finder protégé", not barre.fiche_application(
+        "/System/Library/CoreServices/Finder.app")["quittable"])
+    verifier("fermeture demandée", v.quitter_application("Calculator"))
+    verifier("Calculette fermée", attendre(lambda: subprocess.run(
+        ["pgrep", "-x", "Calculator"], stdout=subprocess.DEVNULL).returncode == 1, 10))
+
+    v.regler("raccourci", True)
+    time.sleep(1)
+    verifier("raccourci accepté", v.prefs["raccourci"])
+    import Quartz
+    if Quartz.CGPreflightPostEventAccess():
+        def touche():
+            for appui in (True, False):
+                e = Quartz.CGEventCreateKeyboardEvent(None, 9, appui)
+                Quartz.CGEventSetFlags(e, Quartz.kCGEventFlagMaskControl
+                                       | Quartz.kCGEventFlagMaskAlternate)
+                Quartz.CGEventPost(Quartz.kCGHIDEventTap, e)
+                time.sleep(0.05)
+        touche()
+        verifier("⌃⌥V ouvre le panneau", attendre(panneau.isVisible, 5))
+        time.sleep(1)
+        touche()
+        verifier("⌃⌥V le referme", attendre(lambda: not panneau.isVisible(), 5))
+        v.regler("raccourci", False)
+        time.sleep(1)
+        touche()
+        time.sleep(1)
+        verifier("raccourci désactivé", not panneau.isVisible())
 
 
 def essai():
@@ -214,15 +340,12 @@ def essai():
     AppHelper.callAfter(AppKit.NSApp.delegate().applicationShouldHandleReopen_hasVisibleWindows_,
                         AppKit.NSApp, False)
     verifier("ouvrir l'app rouvre la fenêtre", attendre(lambda: p.isVisible(), 5))
-    AppHelper.callAfter(b.basculerChiffres_, None)
-    verifier("chiffres dans la barre", attendre(lambda: "%" in bouton.title(), 5))
-    print("largeur avec les chiffres :", bouton.window().frame().size.width)
-    time.sleep(1.5)
-    AppHelper.callAfter(b.basculerChiffres_, None)
-    verifier("puis sans", attendre(lambda: not bouton.title(), 5))
     vraie_souris(bouton, w)
+    nouveautes(bouton, w)
 
     couts()
+    if os.environ.get("SANS_ANALYSE"):
+        return
 
     r = v.entretien.scanner()
     verifier("recherche de caches", len(r["categories"]), 3)

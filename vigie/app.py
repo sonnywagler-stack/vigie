@@ -10,7 +10,7 @@ import webview
 
 from vigie import VERSION
 from vigie.maj import MiseAJour
-from vigie.mesures import Collecteur
+from vigie.mesures import Collecteur, Journal
 from vigie.nettoyage import Entretien
 
 MAC = sys.platform == "darwin"
@@ -18,10 +18,12 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 DONNEES = os.path.expanduser(
     "~/Library/Application Support/Vigie" if MAC else "~/.local/share/vigie")
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
-WIDGET = (320, 382)
+WIDGET = (344, 490)
 # Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Le widget est maintenant dans la barre des menus, en haut de l'écran."
+NOUVEAU = "Nouveautés : batterie, réseau, courbes et réglages, dans le panneau de la barre."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
+ONGLETS = ("stockage", "nettoyage")
+CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
 MENUS = {
     "global.quit": "Quitter", "global.cancel": "Annuler",
     "cocoa.menu.about": "À propos de", "cocoa.menu.view": "Présentation",
@@ -56,16 +58,21 @@ def page(nom):
 
 
 class Preferences:
-    """Petit fichier JSON : panneau épinglé ou non, sa place, chiffres dans la barre."""
+    """Petit fichier JSON : réglages, place du panneau épinglé, alertes déjà signalées."""
 
     def __init__(self):
         self._fichier = os.path.join(DONNEES, "preferences.json")
-        self._valeurs = {"epingle": False, "position": None, "chiffres": False, "version": None}
+        self._valeurs = {
+            "epingle": False, "position": None, "version": None, "signalees": {},
+            "barre": ["cpu", "ram", "disque"], "chiffre": None, "couleur": False,
+            "alertes": ["cpu", "ram", "disque", "batterie"], "raccourci": False}
         try:
             with open(self._fichier, encoding="utf-8") as f:
                 self._valeurs.update(json.load(f))
         except (OSError, ValueError):
             pass
+        if self._valeurs.pop("chiffres", False):  # réglage de la version 1.2
+            self._valeurs["chiffre"] = "cpu"
 
     def __getitem__(self, cle):
         return self._valeurs[cle]
@@ -117,15 +124,33 @@ class Pont:
     def epingler(self, actif):
         self._v.epingler(bool(actif))
 
-    def menu(self):
-        self._v.menu()
+    def details(self, cle):
+        return self._v.collecteur.details(cle if cle in CAPSULES else None)
+
+    def historique(self, champs, minutes):
+        connus = [c for c in champs if c in Journal.CHAMPS]
+        return self._v.collecteur.journal.serie(connus, 1440 if minutes == 1440 else 60)
+
+    def reglages(self):
+        return self._v.reglages()
+
+    def regler(self, cle, valeur):
+        self._v.regler(cle, valeur)
+        return self._v.reglages()
+
+    def quitter_application(self, nom):
+        """Demande à une application de se fermer. Elle peut proposer d'enregistrer."""
+        return self._v.quitter_application(str(nom))
+
+    def quitter_vigie(self):
+        self._v.tout_quitter()
 
     def icone(self, nom):
         """Nom et icône d'une application en cours, ou None."""
         return self._v.icone(str(nom))
 
-    def ouvrir(self, reservoir=None):
-        self._v.ouvrir(reservoir if reservoir in RESERVOIRS else None)
+    def ouvrir(self, destination=None):
+        self._v.ouvrir(destination if destination in RESERVOIRS + ONGLETS else None)
 
     def version(self):
         return {"version": VERSION, "nouveau": NOUVEAU,
@@ -138,7 +163,7 @@ class Pont:
 class Vigie:
     def __init__(self, discret=False):
         self.prefs = Preferences()
-        self.collecteur = Collecteur()
+        self.collecteur = Collecteur(Journal(os.path.join(DONNEES, "historique.json")))
         self.entretien = Entretien()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
@@ -188,7 +213,7 @@ class Vigie:
         from PyObjCTools import AppHelper
         AppHelper.callAfter(fonction, *args)
 
-    def ouvrir(self, reservoir=None):
+    def ouvrir(self, destination=None):
         if MAC:
             self._sur_le_fil(self._barre.dock, True)
         self.principale.show()
@@ -196,8 +221,10 @@ class Vigie:
             self._sur_le_fil(self._barre.panneau.fermer)
             # Une fenêtre réduite dans le Dock ne revient pas d'elle-même.
             self._sur_le_fil(self.principale.native.deminiaturize_, None)
-        if reservoir:
-            self.principale.evaluate_js("montrerBac(%s)" % json.dumps(reservoir))
+        if destination:
+            self.principale.evaluate_js("%s(%s)" % (
+                "montrerOnglet" if destination in ONGLETS else "montrerBac",
+                json.dumps(destination)))
 
     def epingler(self, actif):
         """Garde le panneau à l'écran, ou le range dans la barre des menus."""
@@ -209,9 +236,43 @@ class Vigie:
         else:
             self.widget.hide()
 
-    def menu(self):
+    def reglages(self):
+        m = self.collecteur.instantane()
+        return dict({c: self.prefs[c] for c in ("barre", "chiffre", "couleur", "alertes",
+                                                "raccourci")},
+                    demarrage=self.au_demarrage(), version=VERSION,
+                    batterie=bool(m and m["batterie"]))
+
+    def regler(self, cle, valeur):
+        if cle in ("barre", "alertes"):
+            valeur = [c for c in CAPSULES if c in valeur]
+            if cle == "barre" and not valeur:
+                return  # une icône vide serait introuvable
+        elif cle == "chiffre":
+            valeur = valeur if valeur in CAPSULES else None
+        elif cle in ("couleur", "raccourci"):
+            valeur = bool(valeur)
+        elif cle == "demarrage":
+            return self.regler_demarrage(bool(valeur))
+        else:
+            return
+        self.prefs[cle] = valeur
+        if self._barre:
+            self._sur_le_fil(self._barre.appliquer, cle)
+
+    def quitter_application(self, nom):
+        dossier = self.collecteur.dossier_application(nom)
+        if not (MAC and dossier):
+            return False
+        from vigie import barre
+        return barre.quitter_application(dossier)
+
+    def tout_quitter(self):
         if MAC:
-            self._sur_le_fil(self._barre.montrer_menu, True)
+            import AppKit
+            self._sur_le_fil(AppKit.NSApp.terminate_, None)
+        else:
+            self.principale.destroy()
 
     def icone_visible(self):
         return self._barre.vue if self._barre else None
@@ -225,6 +286,7 @@ class Vigie:
 
     def quitter(self):
         self._quitte = True
+        self.collecteur.journal.enregistrer()
 
     # --- Ouverture à la connexion -----------------------------------------
 

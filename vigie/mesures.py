@@ -6,11 +6,13 @@ entrée la sortie brute des commandes macOS, ce qui permet de les tester partout
 
 import functools
 import json
+import math
 import os
 import platform
 import plistlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -135,7 +137,10 @@ def lire_ps(texte, nombre=8):
 # Ces processus font partie de macOS, mais leur nom n'évoque rien.
 NOMS_SYSTEME = (("WindowServer", "Affichage de macOS"), ("kernel_task", "Noyau de macOS"),
                 ("mds", "Spotlight"), ("mdworker", "Spotlight"),
-                ("com.apple.WebKit", "Pages web"), ("backupd", "Time Machine"))
+                ("com.apple.WebKit", "Pages web"), ("backupd", "Time Machine"),
+                ("mDNSResponder", "Réseau de macOS"), ("cloudd", "iCloud"),
+                ("nsurlsessiond", "Téléchargements de macOS"),
+                ("softwareupdated", "Mise à jour de macOS"))
 
 
 def application(executable, nom):
@@ -161,6 +166,54 @@ def regrouper(procs, trouver):
         if dossier:
             dossiers[nom] = dossier
     return list(groupes.values()), dossiers
+
+
+def lire_nettop(texte):
+    """Octets reçus et envoyés par processus, depuis son lancement : {pid: (recu, envoye)}."""
+    return {int(pid): (int(recu), int(envoye)) for pid, recu, envoye in re.findall(
+        r"^(?:[\d:.]+,)?.+\.(\d+),(\d+),(\d+),?\s*$", texte, re.M)}
+
+
+def debits_par_application(avant, apres, duree, noms, nombre=3):
+    """Débit de chaque application entre deux lectures de nettop."""
+    groupes = {}
+    for pid, (recu, envoye) in apres.items():
+        if pid not in avant or pid not in noms:
+            continue
+        g = groupes.setdefault(noms[pid], {"nom": noms[pid], "recu": 0, "envoye": 0})
+        g["recu"] += max(0, recu - avant[pid][0]) / duree
+        g["envoye"] += max(0, envoye - avant[pid][1]) / duree
+    actives = [g for g in groupes.values() if g["recu"] + g["envoye"] >= 1000]
+    return sorted(actives, key=lambda g: -g["recu"] - g["envoye"])[:nombre]
+
+
+def lire_accessoires(brut):
+    """Accessoires Bluetooth connectés qui donnent leur batterie : [{nom, pourcentage}]."""
+    try:
+        blocs = json.loads(brut).get("SPBluetoothDataType") or []
+    except (ValueError, AttributeError):
+        return []
+    trouves = []
+    for bloc in blocs:
+        for appareil in bloc.get("device_connected") or []:
+            for nom, infos in appareil.items():
+                # Des écouteurs donnent un niveau par oreille : le plus bas compte.
+                niveaux = [int(x.group()) for cle in ("Main", "Left", "Right") for x in [
+                    re.search(r"\d+", str(infos.get("device_batteryLevel" + cle, "")))] if x]
+                if niveaux:
+                    trouves.append({"nom": nom, "pourcentage": min(niveaux)})
+    return trouves
+
+
+def lire_liaison(route, ports):
+    """(carte, nom) de la connexion utilisée, par exemple ("en0", "Wi-Fi")."""
+    carte = re.search(r"interface: (\S+)", route)
+    if not carte:
+        return None, None
+    noms = dict((c, n) for n, c in re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", ports))
+    carte = carte.group(1)
+    vpn = carte.startswith(("utun", "ipsec", "ppp"))
+    return carte, noms.get(carte) or ("VPN" if vpn else carte)
 
 
 def lire_profil(brut):
@@ -238,7 +291,180 @@ def alertes(m):
         "cpu": "critique" if (m["thermique"] or 0) >= 2 else "attention" if occupe else None,
         "ram": {"elevee": "attention", "critique": "critique"}.get(ram["pression"]),
         "disque": "critique" if libre < 0.05 else "attention" if libre < 0.12 else None,
+        "batterie": _batterie_faible(m.get("batterie")),
+        "net": None,
     }
+
+
+def _batterie_faible(b):
+    if not b or b["secteur"] or b["pourcentage"] > 15:
+        return None
+    return "critique" if b["pourcentage"] <= 5 else "attention"
+
+
+def niveau_debit(octets):
+    """Hauteur du liquide pour un débit, de 0 (1 Ko/s) à 100 (100 Mo/s), chaque pas valant x10."""
+    return max(0, min(100, 20 * math.log10(octets / 1000))) if octets > 1000 else 0
+
+
+def niveaux(m):
+    """Remplissage de chaque capsule, de 0 à 100. None si la mesure n'existe pas sur ce Mac."""
+    return {"cpu": m["cpu"]["total"], "ram": m["ram"]["pourcentage"],
+            "disque": m["disque"]["pourcentage"],
+            "batterie": m["batterie"]["pourcentage"] if m["batterie"] else None,
+            "net": niveau_debit(m["reseau"]["recu"] + m["reseau"]["envoye"])}
+
+
+def chiffre(m, cle):
+    """Texte à côté de l'icône : « 15 % », « 131 Go » libres, ou « ↓ 1,8 Mo/s »."""
+    if cle == "disque":
+        return "%d Go" % (m["disque"]["disponible"] / 1e9)
+    if cle == "net":
+        valeur, unite = m["reseau"]["recu"] / 1000, "Ko/s"
+        if valeur >= 1000:
+            valeur, unite = valeur / 1000, "Mo/s"
+        texte = "%.1f" % valeur if unite == "Mo/s" and valeur < 100 else "%d" % valeur
+        return "↓ %s %s" % (texte.replace(".", ","), unite)
+    niveau = m["niveaux"].get(cle)
+    return None if niveau is None else "%d\u202f%%" % niveau
+
+
+# --- Alertes sous l'icône ---------------------------------------------------
+
+
+def urgences(m):
+    """Ce qui mérite de déranger : {capsule: (niveau, titre, detail)}.
+
+    Bien plus strict que `alertes`, qui ne fait que colorer l'icône.
+    """
+    def premier(cle, phrase):
+        apps = m["applications"][cle]
+        return phrase % apps[0]["nom"] if apps else ""
+    trouvees = {}
+    if m["ram"]["pression"] == "critique":
+        trouvees["ram"] = ("critique", "Mémoire saturée",
+                           premier("memoire", "%s en occupe le plus."))
+    cpu = m["historique"]["cpu"]
+    if (m["thermique"] or 0) >= 2:
+        trouvees["cpu"] = ("critique", "Le Mac chauffe",
+                           premier("cpu", "%s est l'application la plus active."))
+    elif len(cpu) >= HISTORIQUE and sum(cpu) / len(cpu) > 90:
+        trouvees["cpu"] = ("attention", "Processeur très occupé",
+                           premier("cpu", "%s est l'application la plus active."))
+    d = m["disque"]
+    if d["total"] and d["disponible"] / d["total"] < 0.05:
+        trouvees["disque"] = ("critique", "Stockage presque plein",
+                              "Il reste %d Go." % (d["disponible"] / 1e9))
+    b = m["batterie"]
+    if _batterie_faible(b):
+        trouvees["batterie"] = (_batterie_faible(b), "Batterie faible",
+                                "Il reste %d %%%s." % (b["pourcentage"], ", soit %d min" % b[
+                                    "minutes"] if b["minutes"] else ""))
+    return trouvees
+
+
+class Veilleur:
+    """Décide quand prévenir : au début d'un problème, ou s'il s'aggrave, sans insister."""
+
+    PAUSE = 1800
+    PAUSES = {"disque": 86400}
+
+    def __init__(self, signalees=None):
+        self.signalees = signalees or {}  # capsule: [date, niveau], conservé entre deux ouvertures
+        self._actives = set()
+
+    def examiner(self, trouvees, maintenant):
+        """Renvoie la capsule à signaler, ou None."""
+        nouvelles = [c for c in trouvees if c not in self._actives]
+        choisie = None
+        for cle, (niveau, _, _) in trouvees.items():
+            date, avant = self.signalees.get(cle, (0, None))
+            repos = maintenant - date >= self.PAUSES.get(cle, self.PAUSE)
+            pire = niveau == "critique" and avant == "attention"
+            if (cle in nouvelles and repos) or (pire and not repos):
+                choisie = choisie or cle
+        self._actives = set(trouvees)
+        if choisie:
+            self.signalees[choisie] = [maintenant, trouvees[choisie][0]]
+        return choisie
+
+
+# --- Historique d'une journée -----------------------------------------------
+
+
+class Journal:
+    """Une moyenne par minute sur 24 heures, conservée entre deux ouvertures."""
+
+    CHAMPS = ("cpu", "ram", "disque", "batterie", "recu", "envoye", "lecture", "ecriture")
+    DUREE = 24 * 60
+
+    def __init__(self, fichier=None, horloge=time.time):
+        self._fichier, self._horloge = fichier, horloge
+        self._verrou = threading.Lock()
+        self._minutes = {}  # numéro de la minute: [une moyenne ou None par champ]
+        self._cours, self._sommes, self._ecrit = None, None, horloge()
+        try:
+            with open(fichier, encoding="utf-8") as f:
+                for minute, valeurs in json.load(f):
+                    if len(valeurs) == len(self.CHAMPS):
+                        self._minutes[int(minute)] = valeurs
+        except (OSError, TypeError, ValueError):
+            pass  # première ouverture, ou fichier abîmé : la courbe repart de zéro
+
+    def ajouter(self, mesures):
+        minute = int(self._horloge() // 60)
+        with self._verrou:
+            if minute != self._cours:
+                self._clore()
+                self._cours, self._sommes = minute, [[0, 0] for _ in self.CHAMPS]
+            for somme, champ in zip(self._sommes, self.CHAMPS):
+                if mesures.get(champ) is not None:
+                    somme[0] += mesures[champ]
+                    somme[1] += 1
+        if self._horloge() - self._ecrit >= 300:
+            self.enregistrer()
+
+    def _moyennes(self):
+        return [round(s / n, 1) if n else None for s, n in self._sommes]
+
+    def _clore(self):
+        if self._cours is not None:
+            self._minutes[self._cours] = self._moyennes()
+            for vieille in [m for m in self._minutes if m <= self._cours - self.DUREE]:
+                del self._minutes[vieille]
+
+    def serie(self, champs, minutes):
+        """Points réguliers jusqu'à maintenant, None quand Vigie ou le Mac ne tournait pas."""
+        pas = 1 if minutes <= 60 else 5
+        fin = int(self._horloge() // 60)
+        debut = (fin // pas) * pas - minutes + pas
+        with self._verrou:
+            connues = dict(self._minutes)
+            if self._cours is not None:
+                connues[self._cours] = self._moyennes()
+        resultat = {}
+        for champ in champs:
+            i, points = self.CHAMPS.index(champ), []
+            for m in range(debut, fin + 1, pas):
+                vus = [connues[k][i] for k in range(m, m + pas)
+                       if k in connues and connues[k][i] is not None]
+                points.append(round(sum(vus) / len(vus), 1) if vus else None)
+            resultat[champ] = points
+        return {"debut": debut * 60, "pas": pas * 60, "valeurs": resultat}
+
+    def enregistrer(self):
+        self._ecrit = self._horloge()
+        if not self._fichier:
+            return
+        with self._verrou:
+            lignes = sorted(self._minutes.items())
+        try:
+            os.makedirs(os.path.dirname(self._fichier), exist_ok=True)
+            with open(self._fichier + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(lignes, f, separators=(",", ":"))
+            os.replace(self._fichier + ".tmp", self._fichier)
+        except OSError as e:
+            print("Historique non enregistré :", repr(e), file=sys.stderr)
 
 
 # --- Collecteur -----------------------------------------------------------
@@ -247,15 +473,19 @@ def alertes(m):
 class Collecteur:
     """Mesure la machine chaque seconde dans un fil d'exécution séparé."""
 
-    def __init__(self):
+    def __init__(self, journal=None):
         self._verrou = threading.Lock()
+        self.journal = journal or Journal()
         self._instantane = None
         self._machine = None
         self._abonnes = []
         self._precedent = None
-        self._hist = {k: deque(maxlen=HISTORIQUE) for k in ("cpu", "ram", "recu", "envoye")}
+        self._hist = {k: deque(maxlen=HISTORIQUE) for k in (
+            "cpu", "ram", "recu", "envoye", "lecture", "ecriture")}
         self._cache = {}
         self._executables = {}
+        self._noms = {}      # numéro de processus: nom de son application
+        self._trafic = None  # (date, {pid: (recu, envoye)}) de la dernière lecture
         self._dossiers = {}
 
     def abonner(self, fonction):
@@ -304,8 +534,8 @@ class Collecteur:
 
         self._hist["cpu"].append(round(cpu, 1))
         self._hist["ram"].append(round(ram["pourcentage"], 1))
-        self._hist["recu"].append(debits["recu"])
-        self._hist["envoye"].append(debits["envoye"])
+        for cle in ("recu", "envoye", "lecture", "ecriture"):
+            self._hist[cle].append(debits[cle])
 
         disque = dict(self._periodique("disque", 15, self._disque))
         disque.update(lecture=debits["lecture"], ecriture=debits["ecriture"])
@@ -324,7 +554,72 @@ class Collecteur:
         }
         m["verdict"] = verdict(m)
         m["alertes"] = alertes(m)
+        m["niveaux"] = niveaux(m)
+        self.journal.ajouter(dict(debits, cpu=cpu, ram=ram["pourcentage"],
+                                  disque=disque["pourcentage"], batterie=m["niveaux"]["batterie"]))
         return m
+
+    # --- Détails lus seulement quand le panneau les montre ------------------
+
+    def details(self, cle):
+        """Informations trop coûteuses pour être relues chaque seconde."""
+        if cle == "batterie":
+            return {"accessoires": self._periodique("accessoires", 60, self._accessoires),
+                    "sante": (self.machine() or {}).get("sante_batterie")}
+        if cle == "disque":
+            return {"volumes": self._periodique("volumes", 10, self._volumes)}
+        if cle == "net":
+            return dict(self._periodique("liaison", 15, self._liaison),
+                        applications=self._periodique("trafic", 2.5, self._trafic_par_application))
+        return {}
+
+    @staticmethod
+    def _accessoires():
+        return lire_accessoires(commande(
+            "system_profiler", "-json", "SPBluetoothDataType", delai=20)) if MAC else []
+
+    @staticmethod
+    def _volumes():
+        """Disques externes. Les images disque en lecture seule n'intéressent personne."""
+        trouves = []
+        for p in psutil.disk_partitions():
+            if not p.mountpoint.startswith("/Volumes/") or "ro" in p.opts.split(","):
+                continue
+            try:
+                s = os.statvfs(p.mountpoint)
+            except OSError:
+                continue
+            trouves.append({"nom": os.path.basename(p.mountpoint),
+                            "disponible": s.f_bavail * s.f_frsize,
+                            "total": s.f_blocks * s.f_frsize})
+        return sorted(trouves, key=lambda v: -v["total"])
+
+    @staticmethod
+    def _liaison():
+        """Connexion en cours, adresse sur le réseau local et trafic depuis l'allumage."""
+        carte, nom = lire_liaison(
+            commande("route", "-n", "get", "default").decode("utf-8", "replace"),
+            commande("networksetup", "-listallhardwareports").decode("utf-8", "replace"),
+        ) if MAC else (None, None)
+        adresse = next((a.address for a in psutil.net_if_addrs().get(carte, [])
+                        if a.family == socket.AF_INET), None)
+        total = psutil.net_io_counters(pernic=True).get(carte)
+        return {"liaison": nom, "adresse": adresse,
+                "recu_total": total.bytes_recv if total else None,
+                "envoye_total": total.bytes_sent if total else None}
+
+    def _trafic_par_application(self):
+        """Les applications qui échangent le plus, d'après deux lectures successives."""
+        if not MAC:
+            return []
+        actuel = lire_nettop(commande(
+            "nettop", "-P", "-x", "-t", "external", "-L", "1", "-J", "bytes_in,bytes_out",
+            delai=8).decode("utf-8", "replace"))
+        maintenant, precedent = time.monotonic(), self._trafic
+        self._trafic = (maintenant, actuel)
+        if precedent is None or maintenant - precedent[0] > 30:
+            return None  # il faut deux lectures rapprochées pour connaître un débit
+        return debits_par_application(precedent[1], actuel, maintenant - precedent[0], self._noms)
 
     def _ram(self):
         v = psutil.virtual_memory()
@@ -416,7 +711,7 @@ class Collecteur:
     def _processus(self):
         procs = lire_processus(
             commande("ps", "-Aceo", "pid,pcpu,rss,comm").decode("utf-8", "replace"))
-        connus = {}
+        connus, noms = {}, {}
 
         def trouver(p):
             cle = (p["pid"], p["nom"])  # le nom protège d'un numéro réutilisé
@@ -427,9 +722,11 @@ class Collecteur:
                 except (psutil.Error, OSError):
                     executable = ""
             connus[cle] = executable
-            return application(executable, p["nom"])
+            resultat = application(executable, p["nom"])
+            noms[p["pid"]] = resultat[0]
+            return resultat
         apps, dossiers = regrouper(procs, trouver)
-        self._executables = connus
+        self._executables, self._noms = connus, noms
         self._dossiers = dossiers
         return {"processus": gourmands(procs, 8), "applications": gourmands(apps, 3)}
 

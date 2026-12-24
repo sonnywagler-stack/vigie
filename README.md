@@ -41,14 +41,24 @@ fusionner sur la branche par défaut.
 
 ## Le widget
 
-Il vit dans la barre des menus : trois capsules miniatures donnent le niveau du
+Il vit dans la barre des menus : des capsules miniatures donnent le niveau du
 processeur, de la mémoire et du stockage. Elles suivent la couleur de la barre et
 passent à l'orange ou au rouge seulement en cas de problème.
 
-- **Clic** : le panneau descend, avec les applications qui consomment le plus.
-  Un clic ailleurs le referme.
+- **Clic** : le panneau descend, avec cinq capsules (processeur, mémoire,
+  stockage, batterie, réseau). Chacune a sa courbe sur 2 minutes, 1 heure ou
+  24 heures, ses chiffres clés et les applications qui la remplissent.
+- **Quitter une application** : survoler sa ligne, puis confirmer. Elle se ferme
+  comme avec Cmd+Q et peut donc proposer d'enregistrer.
 - **Tirer le panneau**, ou l'épingle : il reste à l'écran, à la place choisie.
-- **Clic droit** : réglages, processeur en chiffres, ouverture à la connexion.
+- **Alertes** : une bulle descend sous l'icône si la mémoire sature, si le Mac
+  chauffe, si le stockage est presque plein ou si la batterie est faible. Elle ne
+  se répète pas avant une demi-heure (un jour pour le stockage).
+- **Réglages** (dans le panneau, ou clic droit) : capsules et chiffre affichés
+  dans la barre, couleurs, alertes, raccourci ⌃⌥V, ouverture à la connexion.
+
+L'historique garde les dernières 24 heures dans un fichier local. Les minutes où
+Vigie ne tournait pas restent vides.
 
 Fenêtre fermée, Vigie quitte le Dock et ne garde que cette icône. Si la barre des
 menus est pleine, macOS cache les icônes en trop, surtout près de l'encoche.

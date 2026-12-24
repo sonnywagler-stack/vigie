@@ -66,6 +66,7 @@ function classer() {
   eau.reveiller(2200);
 }
 function ouvrirBac(cle) { ouvert = ouvert === cle ? null : cle; classer(); if (derniere) dessiner(derniere); }
+function montrerOnglet(nom) { choisir($(`#t-${nom}`)); }
 // Appelée par le panneau : montre directement le réservoir demandé.
 function montrerBac(cle) { choisir($("#t-direct")); ouvert = cle; classer(); if (derniere) dessiner(derniere); }
 
