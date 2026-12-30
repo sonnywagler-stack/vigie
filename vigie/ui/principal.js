@@ -105,6 +105,7 @@ function choisir(o, focus) {
   viser(null);
   classer();
   if (vue === "applications" && !apps) lireApplications();
+  if (vue === "bilan") lireBilan();
   gouttesDisque();
   if (derniere) dessiner(derniere);
 }
@@ -170,10 +171,15 @@ function viser(g, e) {
   const bulle = $("#bulle");
   bulle.hidden = !(g && e);
   if (g && e) {
-    bulle.textContent = `${g.infos.titre}\n${g.infos.detail}`;
-    const x = Math.min(e.clientX + 16, innerWidth - bulle.offsetWidth - 10), y = Math.max(8, e.clientY - bulle.offsetHeight - 12);
-    bulle.style.transform = `translate(${x}px, ${y}px)`;
+    montrerBulle(`${g.infos.titre}\n${g.infos.detail}`, e);
   }
+}
+function montrerBulle(texte, e) {
+  const bulle = $("#bulle");
+  bulle.hidden = false;
+  bulle.textContent = texte;
+  const x = Math.min(e.clientX + 16, innerWidth - bulle.offsetWidth - 10), y = Math.max(8, e.clientY - bulle.offsetHeight - 12);
+  bulle.style.transform = `translate(${x}px, ${y}px)`;
 }
 function lier(noeud, cle) {
   noeud.dataset.goutte = cle;
@@ -200,7 +206,7 @@ eau.apres = () => {
   }
   for (const [cle, n] of etiquettes) if (!eau.gouttes.some((g) => g.cle === cle)) { n.remove(); etiquettes.delete(cle); }
   // La goutte sous la souris a pu s'éloigner ou disparaître.
-  if (!$("#bulle").hidden && !tenue && !eau.goutteSous(eau.souris.x, eau.souris.y)) viser(null);
+  if (vise && !$("#bulle").hidden && !tenue && !eau.goutteSous(eau.souris.x, eau.souris.y)) viser(null);
   dessinerTemps();
 };
 
@@ -237,7 +243,6 @@ function legende(ul, lignes) {
     return el("li", {}, i, nom, el("b", {}, valeur));
   }));
 }
-const nomCourt = (nom) => nom.replace(/ Helper.*$/, "").replace(/^com\.apple\./, "");
 const enseignes = { cpu: "var(--cpu)", ram: "var(--ram)" };
 
 function listeProcessus(ol, liste, tri, bac) {
@@ -246,7 +251,7 @@ function listeProcessus(ol, liste, tri, bac) {
   while (ol.childElementCount > liste.length) ol.lastChild.remove();
   liste.forEach((p, i) => {
     let li = ol.children[i];
-    const cle = `${bac}:${p.pid}`;
+    const cle = `${bac}:${p.nom}`;
     if (!li || li.dataset.goutte !== cle) {
       const neuf = lier(el("li", {}, el("span"), el("b"), el("div", { class: "trait" }, el("i"))), cle);
       neuf.style.setProperty("--c", enseignes[CLES[bac]]);
@@ -260,9 +265,9 @@ function listeProcessus(ol, liste, tri, bac) {
 }
 
 function gouttesProcessus(m) {
-  const infos = (p, nombreAffiche) => ({ id: p.pid, nom: nomCourt(p.nom), valeur: nombreAffiche, titre: p.nom, detail: `${pct(p.cpu)} du processeur, ${memoire(p.memoire)}` });
-  eau.definirGouttes(CPU, m.processus.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), taille: Math.min(1.2, p.cpu / 100) * .5 })));
-  eau.definirGouttes(RAM, m.processus.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), taille: p.memoire / m.ram.total * 1.6 })));
+  const infos = (p, nombreAffiche) => ({ id: p.nom, nom: p.nom, valeur: nombreAffiche, titre: p.nom, detail: `${pct(p.cpu)} du processeur, ${memoire(p.memoire)}` });
+  eau.definirGouttes(CPU, m.applications.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), taille: Math.min(1.2, p.cpu / 100) * .5 })));
+  eau.definirGouttes(RAM, m.applications.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), taille: p.memoire / m.ram.total * 1.6 })));
 }
 
 function niveau(i, valeur, profil) {
@@ -304,9 +309,9 @@ function dessiner(m) {
   gouttesProcessus(m);
 
   if (ouvert === "cpu") $("#cpu-coeurs").textContent = `Le relief de la surface suit vos ${m.cpu.coeurs.length} cœurs, du premier à gauche au dernier à droite.`;
-  if (ouvert === "cpu") listeProcessus($("#procs-cpu"), m.processus.cpu, "cpu", CPU);
+  if (ouvert === "cpu") listeProcessus($("#procs-cpu"), m.applications.cpu, "cpu", CPU);
   if (ouvert === "ram") {
-    listeProcessus($("#procs-ram"), m.processus.memoire, "memoire", RAM);
+    listeProcessus($("#procs-ram"), m.applications.memoire, "memoire", RAM);
     const r = m.ram, parts = [["#ff7dbd", "Applications", r.app], ["#8d6bff", "Système", r.reservee], ["#16a6dc", "Compressée", r.compressee], ["rgb(255 255 255 / .16)", "Libre ou en réserve", Math.max(0, r.total - r.utilisee)]];
     const barre = $("#ram-parts");
     if (!barre.childElementCount) for (const [c] of parts) { const i = el("i"); i.style.background = c; barre.append(i); }
@@ -326,6 +331,7 @@ function dessiner(m) {
   }
   if (vue === "stockage") dessinerStockage(m);
   if (vue === "machine") dessinerFiche(m);
+  if (vue === "bilan" && performance.now() - bilanLu > 60000) lireBilan();
   ecrireTemps(m);
 }
 
@@ -397,9 +403,15 @@ temps.addEventListener("pointermove", (e) => {
 temps.addEventListener("pointerleave", () => { passe = null; eau.reveiller(); if (derniere) { dessinerBacs(derniere); ecrireTemps(derniere); } });
 
 // --- Stockage ----------------------------------------------------------------------------
-// Dans le réservoir du stockage flottent les emplacements, ou les plus grosses applications.
+// Dans le réservoir du stockage flottent les emplacements, les plus grosses applications,
+// ou ce qui a grossi dans la semaine.
 let gouttesLieux = [];
 function gouttesDisque() {
+  const plus = vue === "bilan" && bilan?.croissance?.plus;
+  if (plus?.length) {
+    const total = plus.reduce((s, p) => s + p.octets, 0);
+    return eau.definirGouttes(DISQUE, plus.map((p) => ({ id: p.id, nom: p.nom, valeur: `+${octets(p.octets)}`, titre: p.nom, detail: `${octets(p.octets)} de plus`, taille: p.octets / total * .5 })));
+  }
   if (vue !== "applications") return eau.definirGouttes(DISQUE, gouttesLieux);
   const grosses = [...(apps ?? [])].filter((a) => a.octets).sort((a, b) => b.octets - a.octets), total = grosses.reduce((s, a) => s + a.octets, 0);
   eau.definirGouttes(DISQUE, grosses.slice(0, 10).map((a) => ({ id: a.id, nom: a.nom, valeur: octets(a.octets), titre: a.nom, detail: octets(a.octets), taille: a.octets / total * .5 })));
@@ -412,26 +424,31 @@ function dessinerStockage(m) {
     (d.purgeable > 1e9 ? ` macOS peut récupérer seul ${octets(d.purgeable)}, déjà comptés comme libres.` : "");
 }
 
-$("#analyser").onclick = async () => {
-  const bouton = $("#analyser");
-  bouton.disabled = true;
-  bouton.textContent = "Analyse…";
+// La même analyse sert à l'onglet Stockage et au bilan.
+const boutonsAnalyse = [$("#analyser"), $("#bi-analyser")];
+let analyseEnCours = false;
+const noter = (texte) => { for (const n of [$("#st-note"), $("#bi-note")]) n.textContent = texte; };
+for (const b of boutonsAnalyse) b.onclick = analyser;
+async function analyser() {
+  analyseEnCours = true;
+  for (const b of boutonsAnalyse) { b.disabled = true; b.textContent = "Analyse…"; }
   await api().analyser();
   for (;;) {
     const e = await api().etat_analyse();
     if (e.etat === "en_cours") {
-      $("#st-note").textContent = e.dossier ? `Lecture : ${e.dossier}…` : "Lecture…";
-      if (eau.bacs[DISQUE].l) eau.eclabousser(DISQUE, eau.bacs[DISQUE].l * Math.random(), .3);
+      noter(e.dossier ? `Lecture : ${e.dossier}…` : "Lecture…");
+      eau.eclabousser(DISQUE, eau.bacs[DISQUE].l * Math.random(), .3);
       await new Promise((r) => setTimeout(r, 400));
       continue;
     }
     if (e.etat === "fini") resultatAnalyse(e);
-    else $("#st-note").textContent = `L'analyse s'est arrêtée : ${e.message}. Relancez-la.`;
+    else noter(`L'analyse s'est arrêtée : ${e.message}. Relancez-la.`);
+    analyseEnCours = false;
+    if (e.etat === "fini" && bilan) lireBilan();
     break;
   }
-  bouton.textContent = "Relancer l'analyse";
-  bouton.disabled = false;
-};
+  for (const b of boutonsAnalyse) { b.textContent = "Relancer l'analyse"; b.disabled = false; }
+}
 
 function resultatAnalyse(e) {
   $("#st-note").textContent = e.illisibles
@@ -470,6 +487,86 @@ function dessinerFichiers(fichiers) {
         } }, "Corbeille")));
     return li;
   }));
+}
+
+// --- Bilan des 7 derniers jours -----------------------------------------------------------
+let bilan = null, bilanLu = -1e9;
+const iconesBilan = new Map();  // nom: adresse de l'image, ou null
+const leJour = (s) => new Date(s * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+
+async function lireBilan() {
+  bilanLu = performance.now();
+  bilan = await api().bilan();
+  dessinerBilan();
+}
+$("#bi-lundi").onchange = (e) => api().regler("lundi", e.target.checked);
+
+function dessinerBilan() {
+  const b = bilan, d = b.disque, jour = (j) => new Date(`${j.date}T12:00`), premier = b.jours.find((j) => j.suivi) ?? b.jours.at(-1);
+  const texte = (j) => jour(j).toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
+  $("#bi-lundi").checked = b.lundi;
+  $("#bi-titre").textContent = d === null ? "Vos 7 derniers jours" : Math.abs(d) < 1e9 ? "Disque stable" : d > 0 ? `${octets(d)} de plus sur le disque` : `${octets(-d)} libérés sur le disque`;
+  $("#bi-detail").textContent = b.complet ? `Du ${texte(b.jours[0])} au ${texte(b.jours.at(-1))}.` : `Depuis le ${texte(premier)}. Le bilan couvrira 7 jours quand Vigie aura tourné une semaine.`;
+
+  const chiffres = [["Reçu", octets(b.recu), b.avant && octets(b.avant.recu)], ["Envoyé", octets(b.envoye), b.avant && octets(b.avant.envoye)],
+    ["Autonomie réelle", b.autonomie && duree(b.autonomie)], ["Temps suivi par Vigie", heures(b.suivi), b.avant && heures(b.avant.suivi)]].filter(([, v]) => v);
+  $("#bi-chiffres").replaceChildren(...chiffres.map(([nom, valeur, avant]) =>
+    el("div", {}, el("dt", {}, nom), el("dd", {}, valeur, ...(avant ? [el("small", {}, `${avant} la semaine d'avant`)] : [])))));
+
+  dessinerJours(b.jours, jour);
+  dessinerCroissance(b.croissance);
+  const max = Math.max(1, ...b.applications.map((a) => a.part));
+  $("#bi-apps").replaceChildren(...b.applications.map((a) => {
+    const barre = el("i"), li = el("li", {}, icone(a.nom),
+      el("div", {}, el("span", {}, a.nom), el("small", {}, `${dureeCourte(a.travail)} à plein régime, ${memoire(a.memoire)} de mémoire`)),
+      el("div", { class: "trait" }, barre), el("b", {}, a.part < 1 ? "< 1\u202f%" : pct(a.part)));
+    barre.style.width = `${100 * a.part / max}%`;
+    return li;
+  }));
+  if (!b.applications.length) $("#bi-apps").replaceChildren(el("li", { class: "vide" }, "Les premières applications apparaissent après quelques minutes."));
+  gouttesDisque();
+}
+const heures = (s) => (s < 36e3 ? duree(s) : `${nombre(s / 3600)} h`);
+const dureeCourte = (s) => (s < 60 ? "Moins d'une minute" : duree(s));
+
+function dessinerJours(jours, jour) {
+  const max = Math.max(1, ...jours.map((j) => j.travail ?? 0)), ol = $("#bi-jours");
+  jours.forEach((j, i) => {
+    const li = ol.children[i] ?? ol.appendChild(el("li", {}, el("div", {}, el("b"), el("i")), el("span")));
+    const dernier = i === jours.length - 1, long = jour(j).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    li.classList.toggle("rien", !j.suivi);
+    $("b", li).textContent = j.travail >= 60 ? duree(j.travail) : j.suivi ? "0" : "";
+    $("span", li).textContent = dernier ? "Auj." : jour(j).toLocaleDateString("fr-FR", { weekday: "short" }).replace(/^./, (c) => c.toUpperCase());
+    requestAnimationFrame(() => ($("i", li).style.height = `${66 * (j.travail ?? 0) / max}px`));
+    const lignes = !j.suivi ? ["Vigie ne tournait pas"] : [`${dureeCourte(j.travail)} à plein régime`, `Suivi pendant ${duree(j.suivi)}`, `Reçu ${octets(j.recu)}, envoyé ${octets(j.envoye)}`,
+      j.disque === null || Math.abs(j.disque) < 1e8 ? "" : `Disque : ${j.disque > 0 ? "+" : "−"}${octets(Math.abs(j.disque))}`];
+    const detail = [long, ...lignes.filter(Boolean)];
+    li.setAttribute("aria-label", detail.join(", "));
+    li.onpointermove = (e) => montrerBulle(detail.join("\n"), e);
+    li.onpointerleave = () => ($("#bulle").hidden = true);
+  });
+}
+
+function dessinerCroissance(c) {
+  $("#bi-analyser").textContent = analyseEnCours ? "Analyse…" : c ? "Mesurer à nouveau" : "Mesurer les dossiers";
+  if (!analyseEnCours) {
+    $("#bi-note").textContent = !c ? "Vigie doit d'abord mesurer vos dossiers. macOS vous demandera l'accès au Bureau, aux Documents et aux Téléchargements. Rien n'est envoyé hors de ce Mac."
+      : c.compare ? `Entre le ${leJour(c.depuis)} et le ${leJour(c.date)}.` + (c.libere ? ` ${octets(c.libere)} libérés ailleurs : ${c.moins.join(", ")}.` : "")
+      : `Fichiers créés dans les 7 jours avant le ${leJour(c.date)}. Dès la prochaine analyse, un autre jour, Vigie comparera la taille des dossiers.`;
+  }
+  $("#bi-plus").replaceChildren(...(c?.plus ?? []).map((p) => lier(el("li", {},
+    el("div", {}, el("span", {}, p.nom), el("small", {}, p.lieu)), el("b", {}, `+${octets(p.octets)}`),
+    el("button", { class: "discret", "aria-label": `Voir ${p.nom} dans le Finder`, onclick: async () => { if (!await api().montrer_bilan(p.id)) dire("Ce dossier n'est plus à cet endroit."); } }, "Voir")), `${DISQUE}:${p.id}`)));
+  if (c && !c.plus.length) $("#bi-plus").replaceChildren(el("li", {}, "Rien n'a grossi de plus de 100 Mo."));
+}
+
+// Une image, ou l'initiale pour ce qui n'est pas une application.
+function icone(nom) {
+  const carre = el("i", {}, nom[0].toUpperCase());
+  const poser = (adresse) => { if (adresse) { const image = el("img", { alt: "" }); image.src = adresse; carre.replaceWith(image); } };
+  if (iconesBilan.get(nom)) { const image = el("img", { alt: "" }); image.src = iconesBilan.get(nom); return image; }
+  if (!iconesBilan.has(nom)) api().icone_bilan(nom).then((a) => { iconesBilan.set(nom, a); poser(a); });
+  return carre;
 }
 
 // --- Applications ------------------------------------------------------------------------

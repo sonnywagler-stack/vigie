@@ -242,7 +242,7 @@ function montrer(titre, liste, vide = "") {
 const lignesApps = (apps, valeur) => apps.map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, texte: a.nom, valeur: valeur(a) }));
 function lister() {
   const m = derniere, c = complement[choix];
-  if (choix === "ram") return montrer("Applications les plus gourmandes", lignesApps(m.applications.memoire, (a) => memoire(a.memoire)));
+  if (choix === "ram") return montrer("Applications les plus gourmandes", lignesApps(m.applications.memoire.slice(0, 3), (a) => memoire(a.memoire)));
   if (choix === "disque") return montrer("Libérer de la place", [
     { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => api().ouvrir("stockage") },
     { cle: "nettoyer", texte: "Nettoyer les fichiers inutiles", valeur: "", action: () => api().ouvrir("nettoyage") },
@@ -251,7 +251,7 @@ function lister() {
   if (choix === "net") return montrer("Applications sur le réseau", lignesApps(c?.applications ?? [], (a) => `↓ ${debit(a.recu)}  ↑ ${debit(a.envoye)}`),
     c?.applications ? "Aucun échange notable en ce moment." : "Mesure en cours…");
   if (choix === "batterie" && c?.accessoires?.length) return montrer("Batterie des accessoires", c.accessoires.slice(0, 3).map((a) => ({ cle: `accessoire ${a.nom}`, texte: a.nom, valeur: pct(a.pourcentage) })));
-  montrer("Applications les plus actives", lignesApps(m.applications.cpu, (a) => pct(a.cpu)));
+  montrer("Applications les plus actives", lignesApps(m.applications.cpu.slice(0, 3), (a) => pct(a.cpu)));
 }
 
 // Certaines informations coûtent cher : elles ne sont lues que pour la capsule affichée.

@@ -82,6 +82,7 @@ nav button[aria-selected="true"] { color: var(--fond); }
 @keyframes arrive { from { opacity: 0; transform: translateX(46px); } }
 @media (prefers-reduced-motion: reduce) { .page { animation: none; } }
 .titre { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 12px; }
+.titre .bascule { flex: none; white-space: nowrap; padding-top: 6px; }
 .titre p { margin-top: 5px; max-width: 60ch; }
 .principal { background: var(--encre); color: var(--fond); font-weight: 650; padding: 10px 18px; border-radius: 99px; white-space: nowrap; transition: transform .35s var(--souple), opacity .2s; }
 .principal:hover { transform: scale(1.04); }
@@ -99,6 +100,27 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .fichiers span, .fichiers small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fichiers small { color: var(--encre2); font-size: 12px; }
 
+#bilan > h2, #bilan > .titre h2:not(.grand) { font-size: 16px; }
+#bilan > h2, #bilan > .titre:not(:first-child) { margin-top: 26px; }
+#bilan .aide { margin-top: 3px; }
+#bi-chiffres { display: flex; flex-wrap: wrap; gap: 14px 38px; margin: 18px 0 0; }
+#bi-chiffres dt { color: var(--encre2); font-size: 12px; }
+#bi-chiffres dd { margin: 1px 0 0; font-size: 20px; font-weight: 700; white-space: nowrap; }
+#bi-chiffres small { display: block; font-size: 12px; font-weight: 450; color: var(--encre2); }
+#bi-jours { list-style: none; padding: 0; margin: 12px 0 0; display: flex; gap: 10px; max-width: 640px; }
+#bi-jours li { flex: 1; min-width: 0; text-align: center; border-radius: 12px; padding: 6px 0; transition: background .15s; }
+#bi-jours li:hover { background: rgb(255 255 255 / .08); }
+#bi-jours div { height: 92px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 5px; border-bottom: 1px solid var(--trait); }
+#bi-jours i { width: 24px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--t-cpu); transition: height .7s var(--souple); }
+#bi-jours .rien i { background: none; }
+#bi-jours b { font-size: 12px; font-weight: 600; white-space: nowrap; }
+#bi-jours span { display: block; margin-top: 5px; font-size: 12px; color: var(--encre2); }
+#bi-jours li:last-child span { color: var(--encre); font-weight: 600; }
+#bi-apps li { grid-template-columns: 36px minmax(0, 1fr) minmax(60px, 130px) 48px; }
+#bi-apps .trait { grid-column: auto; --c: var(--t-cpu); }
+#bi-apps > li > i { display: grid; place-items: center; font-style: normal; font-weight: 650; color: var(--encre2); }
+#bi-plus li { grid-template-columns: minmax(0, 1fr) 76px auto; }
+
 .filtres { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }
 .filtres input { font: inherit; color: inherit; flex: 1; max-width: 300px; padding: 8px 15px; border: 0; border-radius: 99px; background: rgb(255 255 255 / .09); appearance: none; -webkit-appearance: none; user-select: text; -webkit-user-select: text; }
 .filtres input::placeholder { color: var(--encre2); }
@@ -109,8 +131,8 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .apps li { grid-template-columns: 36px minmax(0, 1fr) 72px auto; padding: 8px 10px; margin: 0 -10px; border-radius: 12px; border-bottom: 0; transition: background .15s, opacity .25s, transform .35s; }
 .apps li:hover, .apps li.vise { background: rgb(255 255 255 / .08); }
 .apps li.partie { opacity: 0; transform: translateX(60px); }
-.apps img, .apps i { width: 36px; height: 36px; display: block; border-radius: 9px; }
-.apps i { background: rgb(255 255 255 / .1); }
+.apps img, .apps > li > i { width: 36px; height: 36px; display: block; border-radius: 9px; }
+.apps > li > i { background: rgb(255 255 255 / .1); }
 .apps small.oubliee { color: var(--disque); }
 
 .categorie { padding: 14px 0; border-bottom: 1px solid var(--trait); }
@@ -163,4 +185,4 @@ dialog div button:first-child { padding: 10px 18px; border-radius: 99px; backgro
 /* Secours sans carte graphique : mêmes niveaux, sans vagues. */
 .sans-gl .bac { background: linear-gradient(0deg, var(--c1), var(--c2)) bottom / 100% var(--niveau, 0%) no-repeat rgb(255 255 255 / .07); transition: background-size .8s; }
 
-@media (max-width: 980px) { .bac.ouvert .chiffre { font-size: 58px; font-stretch: 105%; } .cles em { display: none; } #temps.passe em { display: inline; } }
+@media (max-width: 980px) { nav button { padding: 7px 12px; } .outils { gap: 14px; } .bac.ouvert .chiffre { font-size: 58px; font-stretch: 105%; } .cles em { display: none; } #temps.passe em { display: inline; } }

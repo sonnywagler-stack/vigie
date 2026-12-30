@@ -9,6 +9,7 @@ Règles de sécurité :
 
 import heapq
 import itertools
+import json
 import os
 import shutil
 import stat
@@ -21,6 +22,8 @@ MAC = sys.platform == "darwin"
 SF_DATALESS = 0x40000000  # fichier iCloud non téléchargé
 GROS_FICHIER = 200 * 1000 * 1000
 AGE_JOURNAUX = 7 * 86400
+SEMAINE = 7 * 86400
+PART = 20 * 1000 * 1000  # un dossier plus petit ne compte pas dans le bilan
 
 # Caches sensibles ou longs à reconstituer : on n'y touche pas.
 CACHES_EXCLUS = ("com.apple.", "cloudkit", "familycircle", "geoservices", "passkit",
@@ -42,17 +45,22 @@ def _place(infos):
     return getattr(infos, "st_blocks", 0) * 512
 
 
-def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None):
-    """Taille réelle d'un dossier. Renvoie (octets, dossiers illisibles)."""
+def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None, parts=None, niveau=1):
+    """Taille réelle d'un dossier. Renvoie (octets, dossiers illisibles).
+
+    `parts` reçoit {chemin: [octets, octets créés depuis une semaine]} pour chaque
+    dossier situé `niveau` crans plus bas, et pour les gros fichiers posés au-dessus.
+    """
     vus = set() if vus is None else vus
+    recent = time.time() - SEMAINE
     total, illisibles = 0, 0
     try:
         appareil = os.stat(racine).st_dev
     except OSError:
         return 0, 1
-    pile = [(racine, False)]
+    pile = [(racine, False, 1, None)]
     while pile:
-        dossier, dans_paquet = pile.pop()
+        dossier, dans_paquet, cran, part = pile.pop()
         if progression:
             progression(dossier)
         # macOS peut refuser un dossier à l'ouverture, mais aussi en pleine lecture.
@@ -69,7 +77,10 @@ def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None):
                         continue
                     if stat.S_ISDIR(infos.st_mode):
                         paquet = dans_paquet or e.name.lower().endswith(PAQUETS)
-                        pile.append((e.path, paquet or e.name.startswith(".")))
+                        dedans = part
+                        if parts is not None and part is None and cran == niveau:
+                            dedans = parts.setdefault(e.path, [0, 0])
+                        pile.append((e.path, paquet or e.name.startswith("."), cran + 1, dedans))
                         continue
                     if infos.st_nlink > 1:  # lien physique : ne compter qu'une fois
                         cle = (infos.st_dev, infos.st_ino)
@@ -78,6 +89,13 @@ def parcourir(racine, vus=None, gros=None, ignorer=(), progression=None):
                         vus.add(cle)
                     place = _place(infos)
                     total += place
+                    compte = part
+                    if parts is not None and part is None and place >= PART:
+                        compte = parts.setdefault(e.path, [0, 0])
+                    if compte is not None:
+                        compte[0] += place
+                        if getattr(infos, "st_birthtime", infos.st_mtime) >= recent:
+                            compte[1] += place
                     if (gros is not None and place >= GROS_FICHIER and not dans_paquet
                             and stat.S_ISREG(infos.st_mode)):
                         gros.append((place, e.path, infos.st_mtime))
@@ -127,6 +145,14 @@ def jeter(chemin):
                   "end run", argument=chemin)
 
 
+def reveler(chemin):
+    """Montre un élément dans le Finder."""
+    if chemin and os.path.exists(chemin) and MAC:
+        subprocess.run(["open", "-R", chemin])
+        return True
+    return False
+
+
 def applications_ouvertes():
     """Noms sous lesquels les apps en cours peuvent ranger leurs caches."""
     if not MAC:
@@ -153,6 +179,7 @@ class Entretien:
         self._cibles = {}
         self._fichiers = {}
         self._analyse = {"etat": "vide"}
+        self.a_la_fin = lambda releve: None  # reçoit la taille des dossiers, ou None
 
     def _dans(self, *morceaux):
         return os.path.join(self._maison, *morceaux)
@@ -322,53 +349,72 @@ class Entretien:
             return dict(self._analyse)
 
     def _analyser(self, utilise):
+        def progression(titre):
+            self._analyse["dossier"] = titre
+        try:
+            table, resultat, releve = self.mesurer(utilise, progression)
+        except Exception as e:
+            table, resultat, releve = {}, {"etat": "erreur", "message": str(e)}, None
+        self.a_la_fin(releve)
+        with self._verrou:
+            self._fichiers, self._analyse = table, resultat
+
+    def mesurer(self, utilise, progression=lambda titre: None):
+        """Renvoie ({numéro: gros fichier}, résultat à afficher, relevé pour le bilan)."""
         # Les conteneurs d'apps et iCloud déclencheraient des demandes d'accès en série.
         # DeviceFS montre les fichiers des iPhone reliés à Xcode, pas ceux du Mac.
         ignorer = {self._dans("Library", *p) for p in (
             ("Containers",), ("Group Containers",), ("Mobile Documents",), ("CloudStorage",),
             ("Daemon Containers",), ("Developer", "CoreDevice", "DeviceFS"))}
-        lieux = [("Applications", self._applications, False)]
-        lieux += [(titre, self._dans(nom), True) for titre, nom in (
+        # (titre, dossier, y chercher les gros fichiers, finesse du relevé)
+        lieux = [("Applications", self._applications, False, 1)]
+        lieux += [(titre, self._dans(nom), True, 1) for titre, nom in (
             ("Bureau", "Desktop"), ("Documents", "Documents"),
             ("Téléchargements", "Downloads"), ("Vidéos", "Movies"),
             ("Musique", "Music"), ("Images", "Pictures"))]
-        lieux.append(("Données des applications", self._dans("Library"), False))
+        lieux.append(("Données des applications", self._dans("Library"), False, 2))
+        # Le reste du dossier personnel : projets, et dossiers cachés des outils.
+        ailleurs = {chemin for _, chemin, _, _ in lieux} | {self._dans(".Trash")}
+        lieux.append(("Autres dossiers personnels", self._maison, True, 2))
 
-        vus, gros, dossiers, illisibles = set(), [], [], 0
-        try:
-            for titre, chemin, chercher in lieux:
-                if not os.path.isdir(chemin):
-                    continue
+        vus, gros, dossiers, illisibles, parts, bloques = set(), [], [], 0, {}, []
+        for titre, chemin, chercher, niveau in lieux:
+            if not os.path.isdir(chemin):
+                continue
+            progression(titre)
+            octets, rates = parcourir(
+                chemin, vus, gros if chercher else None,
+                ignorer | ailleurs if chemin == self._maison else ignorer,
+                parts=parts, niveau=niveau)
+            illisibles += rates
+            bloque = octets == 0 and rates > 0
+            dossiers.append({"nom": titre, "octets": octets, "bloque": bloque})
+            if bloque:
+                bloques.append(self._court(chemin))
+        dossiers.sort(key=lambda d: -d["octets"])
+        reste = max(0, utilise - sum(d["octets"] for d in dossiers))
+        fichiers, table = [], {}
+        for octets, chemin, date in heapq.nlargest(25, gros):
+            ident = "f%d" % next(NUMEROS)
+            table[ident] = chemin
+            fichiers.append({
+                "id": ident, "nom": os.path.basename(chemin), "octets": octets, "date": date,
+                "lieu": self._court(os.path.dirname(chemin))})
+        resultat = {"etat": "fini", "dossiers": dossiers, "reste": reste,
+                    "fichiers": fichiers, "illisibles": illisibles}
+        lourds = heapq.nlargest(400, ((v[0], c) for c, v in parts.items() if v[0] >= PART))
+        releve = {"date": time.time(), "bloques": bloques,
+                  "lieux": {self._court(c): parts[c] for _, c in lourds}}
+        return table, resultat, releve
 
-                def progression(_, titre=titre):
-                    self._analyse["dossier"] = titre
-                octets, rates = parcourir(chemin, vus, gros if chercher else None,
-                                          ignorer, progression)
-                illisibles += rates
-                dossiers.append({"nom": titre, "octets": octets,
-                                 "bloque": octets == 0 and rates > 0})
-            dossiers.sort(key=lambda d: -d["octets"])
-            reste = max(0, utilise - sum(d["octets"] for d in dossiers))
-            fichiers, table = [], {}
-            for octets, chemin, date in heapq.nlargest(25, gros):
-                ident = "f%d" % next(NUMEROS)
-                table[ident] = chemin
-                fichiers.append({
-                    "id": ident, "nom": os.path.basename(chemin), "octets": octets, "date": date,
-                    "lieu": os.path.dirname(chemin).replace(self._maison, "~", 1)})
-            resultat = {"etat": "fini", "dossiers": dossiers, "reste": reste,
-                        "fichiers": fichiers, "illisibles": illisibles}
-        except Exception as e:
-            table, resultat = {}, {"etat": "erreur", "message": str(e)}
-        with self._verrou:
-            self._fichiers, self._analyse = table, resultat
+    def _court(self, chemin):
+        """« ~/Movies » plutôt que le chemin complet."""
+        if chemin == self._maison or chemin.startswith(self._maison + "/"):
+            return "~" + chemin[len(self._maison):]
+        return chemin
 
     def montrer(self, ident):
-        chemin = self._fichiers.get(ident)
-        if chemin and os.path.exists(chemin) and MAC:
-            subprocess.run(["open", "-R", chemin])
-            return True
-        return False
+        return reveler(self._fichiers.get(ident))
 
     def mettre_corbeille(self, ident):
         chemin = self._fichiers.get(ident)
@@ -382,3 +428,20 @@ class Entretien:
             self._analyse["fichiers"] = [
                 f for f in self._analyse.get("fichiers", []) if f["id"] != ident]
         return {"ok": True, "message": "Fichier placé dans la corbeille."}
+
+
+def relever_en_arriere_plan(utilise):
+    """Refait l'analyse sans rien afficher, et renvoie la taille des dossiers, ou None.
+
+    Dans un processus à part : macOS le ralentit dès que le Mac sert à autre chose,
+    ce qui figerait Vigie si l'analyse partageait son interpréteur.
+    """
+    python = os.path.join(sys.prefix, "bin", "python3")
+    r = subprocess.run(["/usr/sbin/taskpolicy", "-b", python, os.path.abspath(__file__),
+                        str(int(utilise))], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, timeout=3600)
+    return json.loads(r.stdout) if r.returncode == 0 else None
+
+
+if __name__ == "__main__":
+    print(json.dumps(Entretien().mesurer(int(sys.argv[1]))[2]))

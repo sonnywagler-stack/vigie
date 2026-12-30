@@ -8,6 +8,7 @@
   <nav role="tablist" aria-label="Sections">
     <i class="glisseur" aria-hidden="true"></i>
     <button role="tab" id="t-direct" aria-controls="direct" aria-selected="true">En direct</button>
+    <button role="tab" id="t-bilan" aria-controls="bilan" aria-selected="false">Bilan</button>
     <button role="tab" id="t-stockage" aria-controls="stockage" aria-selected="false">Stockage</button>
     <button role="tab" id="t-applications" aria-controls="applications" aria-selected="false">Applications</button>
     <button role="tab" id="t-nettoyage" aria-controls="nettoyage" aria-selected="false">Nettoyage</button>
@@ -52,6 +53,18 @@
     </article>
   </div>
   <div id="etiquettes" aria-hidden="true"></div>
+
+  <section class="page" id="bilan" role="tabpanel" aria-labelledby="t-bilan" hidden>
+    <div class="titre"><div><h2 class="grand" id="bi-titre">Vos 7 derniers jours</h2><p id="bi-detail">Lecture en cours…</p></div><label class="bascule"><input type="checkbox" role="switch" id="bi-lundi"><i aria-hidden="true"></i>M'en parler le lundi</label></div>
+    <dl id="bi-chiffres"></dl>
+    <h2>Heures à plein régime</h2>
+    <p class="aide">Une heure à plein régime, c'est tout le processeur occupé pendant une heure.</p>
+    <ol id="bi-jours"></ol>
+    <div class="titre"><div><h2>Ce qui a grossi</h2><p id="bi-note"></p></div><button class="discret" id="bi-analyser">Mesurer les dossiers</button></div>
+    <ul class="fichiers" id="bi-plus"></ul>
+    <h2>Applications les plus gourmandes</h2>
+    <ul class="fichiers apps" id="bi-apps"></ul>
+  </section>
 
   <section class="page" id="stockage" role="tabpanel" aria-labelledby="t-stockage" hidden>
     <div class="titre"><div><h2 class="grand" id="st-titre">Stockage</h2><p id="st-detail"></p></div><button class="principal" id="analyser">Analyser le stockage</button></div>

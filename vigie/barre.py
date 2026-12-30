@@ -26,6 +26,12 @@ def vue_web(fenetre):
     return cocoa.BrowserView.instances[fenetre.uid].webview
 
 
+def present():
+    """Quelqu'un vient-il de toucher le clavier ou la souris ?"""
+    return Quartz.CGEventSourceSecondsSinceLastEventType(
+        Quartz.kCGEventSourceStateCombinedSessionState, 0xFFFFFFFF) < 5
+
+
 def sans_mouvement():
     return AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 
@@ -385,6 +391,10 @@ class Bulle:
         self._numero = 0
         self.n = None
 
+    # niveau: (symbole, couleur)
+    SIGNES = dict({n: ("exclamationmark.triangle.fill", c) for n, c in VueIcone.ALERTES.items()},
+                  bilan=("chart.bar.fill", "controlAccentColor"))
+
     def montrer(self, bouton, niveau, titre, detail, cle):
         self.fermer()
         self._numero += 1
@@ -416,10 +426,10 @@ class Bulle:
                                  | AppKit.NSWindowCollectionBehaviorStationary)
         vue = VueBulle.alloc().initWithFrame_(((0, 0), (large, haut)))
         vue.cliquee = lambda: (self.fermer(), self._cliquee(cle))
+        symbole, couleur = self.SIGNES[niveau]
         signe = AppKit.NSImageView.imageViewWithImage_(
-            AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-                "exclamationmark.triangle.fill", None))
-        signe.setContentTintColor_(getattr(AppKit.NSColor, VueIcone.ALERTES[niveau])())
+            AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbole, None))
+        signe.setContentTintColor_(getattr(AppKit.NSColor, couleur)())
         signe.setSymbolConfiguration_(
             AppKit.NSImageSymbolConfiguration.configurationWithPointSize_weight_(
                 17, AppKit.NSFontWeightMedium))
@@ -491,7 +501,9 @@ class BarreMenus(AppKit.NSObject):
         self.panneau = Panneau(_vigie.widget)
         self.panneau.sortie = lambda: bouton.highlight_(False)
         self.veilleur = mesures.Veilleur(_vigie.prefs["signalees"])
-        self.bulle = Bulle(self.deplier)
+        self.bulle = Bulle(lambda cle: _vigie.ouvrir_ailleurs(cle) if cle == "bilan"
+                           else self.deplier(cle))
+        self._lundi_apres = 0
         self.appliquer("raccourci")
         if _vigie.prefs["epingle"]:
             self.panneau.epingler(True)
@@ -575,6 +587,11 @@ class BarreMenus(AppKit.NSObject):
             _vigie.prefs["signalees"] = self.veilleur.signalees
             if not self.panneau.ouvert():
                 self.bulle.montrer(bouton, *urgentes[cle], cle=cle)
+        elif time.monotonic() > self._lundi_apres and present():
+            self._lundi_apres = time.monotonic() + 60
+            annonce = not self.panneau.ouvert() and _vigie.rendez_vous()
+            if annonce:
+                self.bulle.montrer(bouton, "bilan", *annonce, cle="bilan")
 
     # Actions
 

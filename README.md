@@ -34,6 +34,12 @@ fusionner sur la branche par défaut.
   - Les applications flottent en gouttes, d'autant plus grosses qu'elles
     consomment. On peut les attraper et les lancer.
   - Glisser sur les courbes du bas remonte les deux dernières minutes.
+- **Bilan** : les 7 derniers jours. Ce qui a changé sur le disque, le trafic réseau,
+  l'autonomie réelle, le travail du processeur jour par jour, et les applications qui
+  en ont pris le plus.
+  - « Ce qui a grossi » compare deux analyses du stockage. Après la première, Vigie
+    la refait une fois par jour, au ralenti et seulement sur secteur.
+  - Le lundi, une bulle résume la semaine. Elle se coupe dans l'onglet.
 - **Stockage** : la place occupée par dossier et les fichiers de plus de 200 Mo.
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
@@ -60,8 +66,8 @@ passent à l'orange ou au rouge seulement en cas de problème.
 - **Réglages** (dans le panneau, ou clic droit) : capsules et chiffre affichés
   dans la barre, couleurs, alertes, raccourci ⌃⌥V, ouverture à la connexion.
 
-L'historique garde les dernières 24 heures dans un fichier local. Les minutes où
-Vigie ne tournait pas restent vides.
+L'historique garde les dernières 24 heures dans un fichier local, et le bilan un
+résumé des 15 derniers jours. Les moments où Vigie ne tournait pas restent vides.
 
 Fenêtre fermée, Vigie quitte le Dock et ne garde que cette icône. Si la barre des
 menus est pleine, macOS cache les icônes en trop, surtout près de l'encoche.

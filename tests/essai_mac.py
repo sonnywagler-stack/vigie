@@ -6,6 +6,7 @@ qu'il a créés, sauf sur un Mac jetable d'intégration continue (variable CI).
 
 import json
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -280,6 +281,77 @@ def batterie_simulee(bouton, panneau):
     verifier("retour à trois capsules", attendre(lambda: len(b.icone.cles) == 3, 5))
 
 
+def bilan_semaine(js, bouton):
+    """Après une première analyse : relevé, comparaison, puis bulle du lundi."""
+    b = v._barre
+    js("document.querySelector('#t-bilan').click()")
+    verifier("sept jours", attendre(lambda: js("document.querySelectorAll('#bi-jours li').length") == 7, 8))
+    r = v.bilan.resume()
+    print("bilan :", {c: r[c] for c in ("suivi", "recu", "envoye", "disque", "autonomie", "complet")},
+          [(a["nom"], round(a["part"]), round(a["travail"])) for a in r["applications"]])
+    verifier("applications du bilan", len(r["applications"]) >= 3)
+    verifier("relevé gardé", bool(v.bilan.dernier_releve()))
+    verifier("fichiers récents, à défaut de comparaison", r["croissance"]["compare"], False)
+    print("récents :", [(p["nom"], p["lieu"], p["octets"] // 10 ** 6) for p in r["croissance"]["plus"]])
+    verifier("empreinte de l'app", v.prefs["acces"] is not None and v.prefs["acces"] == v._empreinte())
+
+    # Une semaine plus tard : l'analyse d'avant vieillit, et un dossier y était plus petit.
+    ancien = v.bilan.dernier_releve()
+    plus_gros = max(ancien["lieux"], key=lambda c: ancien["lieux"][c][0])
+    ancien["date"] -= 7 * 86400
+    if platform.machine() == "arm64":  # la même partout, et longue sur Intel
+        debut = time.time()
+        v._releve_apres = 0
+        # Mac de test : pas de batterie, donc sur secteur.
+        verifier("relevé en arrière-plan", attendre(
+            lambda: v.bilan.dernier_releve() is not ancien, 400))
+        nouveau = v.bilan.dernier_releve()
+        communs = set(ancien["lieux"]) & set(nouveau["lieux"])
+        print("relevé en %d s, %d dossiers, %d communs" % (
+            time.time() - debut, len(nouveau["lieux"]), len(communs)))
+        verifier("mêmes dossiers", len(communs) > 0.9 * len(ancien["lieux"]))
+    else:
+        v.bilan.relever(dict(ancien, date=time.time(), lieux=dict(ancien["lieux"])))
+    ancien["lieux"][plus_gros] = [ancien["lieux"][plus_gros][0] - 2 * 10 ** 9, 0]
+    js("void lireBilan()")
+    verifier("dossier qui a grossi", attendre(lambda: os.path.basename(plus_gros) in (
+        js("document.querySelector('#bi-plus').innerText") or ""), 8))
+    js("document.querySelector('#bilan').scrollTop = 0")
+    time.sleep(3)
+    print("textes :", js("['titre', 'detail', 'note', 'chiffres'].map(n => document.querySelector('#bi-' + n).innerText).join(' | ')"))
+    capture("15-bilan")
+    js("document.querySelector('#bi-apps').scrollIntoView()")
+    verifier("icônes du bilan", attendre(lambda: js("document.querySelectorAll('#bi-apps img').length") > 0, 8))
+    time.sleep(1)
+    capture("16-bilan-applications")
+
+    js("document.querySelector('#t-direct').click()")
+    AppHelper.callAfter(b.panneau.fermer)
+    print("clavier ou souris récents :", barre.present())
+    barre.present = lambda: True
+    v.bilan.annonce = lambda: ("Votre semaine en bref", "12 Go de plus sur le disque, python en tête.")
+    v.prefs["semaine"], b._lundi_apres = "2000-01", 0
+    verifier("bulle du lundi", attendre(b.bulle.ouverte, 8))
+    verifier("une seule fois", v.prefs["semaine"], v.bilan.semaine())
+    time.sleep(0.6)
+    capture("17-lundi")
+    AppHelper.callAfter(lambda: b.bulle.n.contentView().hitTest_((20, 20)) and b.bulle._cliquee("bilan"))
+    verifier("la bulle ouvre le bilan", attendre(lambda: js("vue") == "bilan", 8))
+
+
+def tous_les_onglets(js):
+    """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
+    for onglet in ("stockage", "nettoyage", "machine", "bilan"):
+        js("document.querySelector('#t-%s').click()" % onglet)
+        time.sleep(1.5)
+        js("eau.definirGouttes(0, [{id: '%s', taille: .1, nom: '', valeur: ''}]);"
+           "eau.definirGouttes(1, [{id: '%s', taille: .1, nom: '', valeur: ''}])" % (onglet, onglet))
+    js("document.querySelector('#t-direct').click()")
+    time.sleep(2)
+    verifier("liquide intact", js(
+        "eau.bacs.every(b => b.surface.every(Number.isFinite)) && eau.gouttes.every(g => g.x + g.y > 0)"))
+
+
 def desinstallation(js):
     maison, ident = os.path.expanduser("~"), "fr.essai.jetable"
     dossier = os.path.join(maison, "Applications", "Essai Jetable.app")
@@ -350,7 +422,7 @@ def essai():
     print(json.dumps(fiche, ensure_ascii=False))
     m = v.collecteur.instantane()
     verifier("mémoire détaillée", m["ram"]["reservee"] > 0 and m["ram"]["compressee"] >= 0)
-    verifier("processus listés", len(m["processus"]["cpu"]), 8)
+    verifier("applications actives", len(m["applications"]["cpu"]), 8)
 
     w, p, b = v.widget.native, v.principale.native, v._barre
     dans = v.widget.evaluate_js
@@ -433,6 +505,7 @@ def essai():
     nouveautes(bouton, w)
     batterie_simulee(bouton, w)
     desinstallation(js)
+    tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 
     couts()
@@ -460,6 +533,7 @@ def essai():
     vigie = nettoyage.parcourir(dossier)[0]
     verifier("même total que du (%.2f et %.2f Go)" % (vigie / 1e9, du / 1e9),
              abs(vigie - du) < 0.03 * du)
+    bilan_semaine(js, bouton)
 
 
 def fil():

@@ -250,8 +250,8 @@ def lire_profil(brut):
 def verdict(m):
     """Résume l'état général : la première anomalie trouvée, la plus grave d'abord."""
     ram, disque, batterie = m["ram"], m["disque"], m.get("batterie")
-    top = m["processus"]["cpu"][:1]
-    gourmand_ram = m["processus"]["memoire"][:1]
+    top = m["applications"]["cpu"][:1]
+    gourmand_ram = m["applications"]["memoire"][:1]
     libre = disque["disponible"] / disque["total"] if disque["total"] else 1
 
     if ram["pression"] == "critique":
@@ -452,6 +452,11 @@ class Journal:
             resultat[champ] = points
         return {"debut": debut * 60, "pas": pas * 60, "valeurs": resultat}
 
+    def minutes(self):
+        """{numéro de la minute: {champ: moyenne}} de tout ce qui est connu."""
+        with self._verrou:
+            return {m: dict(zip(self.CHAMPS, v)) for m, v in self._minutes.items()}
+
     def enregistrer(self):
         self._ecrit = self._horloge()
         if not self._fichier:
@@ -473,9 +478,10 @@ class Journal:
 class Collecteur:
     """Mesure la machine chaque seconde dans un fil d'exécution séparé."""
 
-    def __init__(self, journal=None):
+    def __init__(self, journal=None, bilan=None):
         self._verrou = threading.Lock()
         self.journal = journal or Journal()
+        self.bilan = bilan
         self._instantane = None
         self._machine = None
         self._abonnes = []
@@ -557,6 +563,9 @@ class Collecteur:
         m["niveaux"] = niveaux(m)
         self.journal.ajouter(dict(debits, cpu=cpu, ram=ram["pourcentage"],
                                   disque=disque["pourcentage"], batterie=m["niveaux"]["batterie"]))
+        if self.bilan:
+            self.bilan.ajouter(cpu, debits["recu"], debits["envoye"], disque["utilise"],
+                               m["batterie"])
         return m
 
     # --- Détails lus seulement quand le panneau les montre ------------------
@@ -728,7 +737,9 @@ class Collecteur:
         apps, dossiers = regrouper(procs, trouver)
         self._executables, self._noms = connus, noms
         self._dossiers = dossiers
-        return {"processus": gourmands(procs, 8), "applications": gourmands(apps, 3)}
+        if self.bilan:
+            self.bilan.applications(apps, dossiers, psutil.cpu_count() or 1)
+        return {"applications": gourmands(apps, 8)}
 
     def dossier_application(self, nom):
         """Emplacement d'une application vue en cours d'exécution, ou None."""

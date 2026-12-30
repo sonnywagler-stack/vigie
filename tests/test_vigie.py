@@ -3,6 +3,7 @@
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -14,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vigie import VERSION, applications, maj, mesures, nettoyage  # noqa: E402
+from vigie import VERSION, applications, bilan, maj, mesures, nettoyage  # noqa: E402
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -333,11 +334,157 @@ class Nettoyage(unittest.TestCase):
             r = self.analyser()
         finally:
             subprocess.run(["hdiutil", "detach", "-quiet", "-force", point])
-        self.assertLess(r["dossiers"][0]["octets"], 1000000)
+        donnees = next(d for d in r["dossiers"] if d["nom"] == "Données des applications")
+        self.assertLess(donnees["octets"], 1000000)
+
+    def test_releve_pour_le_bilan(self):
+        """Chaque dossier compte pour lui-même, et le reste du dossier personnel aussi."""
+        octets(self.chemin("Library/Caches/Outil/vieux"), 300000, age_jours=30)
+        for nom in ("Library/Caches/Outil/sous/neuf", "Movies/film.mov", ".cache/modeles/a/b",
+                    "Projets/site/x", "Applications/Jeu.app/Contents/x", ".Trash/jete"):
+            octets(self.chemin(nom), 300000)
+        os.symlink(self.chemin("Movies"), self.chemin("raccourci"))
+        recus = []
+        self.e.a_la_fin = recus.append
+        with mock.patch.object(nettoyage, "PART", 200000):
+            r = self.analyser()
+        lieux = {c.replace(self.chemin(), ""): v for c, v in recus[0]["lieux"].items()}
+        self.assertEqual(set(lieux), {
+            "~/Library/Caches/Outil", "~/Movies/film.mov", "~/.cache/modeles", "~/Projets/site",
+            "~/Applications/Jeu.app"})
+        total, neufs = lieux["~/Library/Caches/Outil"]
+        self.assertGreaterEqual(total, 600000)
+        self.assertLess(neufs, total)
+        tailles = {d["nom"]: d["octets"] for d in r["dossiers"]}
+        self.assertLess(tailles["Autres dossiers personnels"], 900000)  # rien compté deux fois
 
     def test_dossier_de_caches_illisible(self):
         with mock.patch.object(os, "listdir", side_effect=PermissionError(1, "refus")):
             self.assertEqual(self.e._vider(self.chemin()), 1)
+
+
+class BilanHebdomadaire(unittest.TestCase):
+    JOUR = 86400
+
+    def setUp(self):
+        self.maison = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.maison)
+        # Un mercredi à midi, heure locale.
+        self.heure = time.mktime((2026, 12, 30, 12, 0, 0, 0, 0, -1))
+        self.b = self.ouvrir()
+
+    def ouvrir(self):
+        return bilan.Bilan(os.path.join(self.maison, "d"), lambda: self.heure, self.maison)
+
+    def tourner(self, secondes, cpu=50, utilise=100e9, batterie=None, apps=()):
+        for _ in range(secondes // 10 + 1):
+            self.b.ajouter(cpu, 1000, 100, utilise, batterie)
+            self.b.applications([{"nom": n, "cpu": c, "memoire": m} for n, c, m in apps], {}, 4)
+            self.heure += 10
+
+    def releve(self, il_y_a, lieux, bloques=()):
+        self.b.relever({"date": self.heure - il_y_a * self.JOUR, "bloques": list(bloques),
+                        "lieux": {c: [o, o] for c, o in lieux.items()}})
+
+    def test_additionne_et_survit_a_un_redemarrage(self):
+        self.tourner(600, apps=[("python", 200, 1e9), ("Mail", 0, 1e8)])
+        self.b.enregistrer()
+        self.b = self.ouvrir()
+        r = self.b.resume()
+        self.assertEqual((r["suivi"], r["recu"], r["envoye"]), (600, 600000, 60000))
+        self.assertEqual(r["jours"][-1]["travail"], 300)
+        self.assertEqual([(a["nom"], a["part"], a["travail"], a["memoire"])
+                          for a in r["applications"]], [("python", 100, 300, 1e9)])
+        self.assertEqual((r["complet"], r["avant"], r["croissance"]), (False, None, None))
+
+    def test_le_sommeil_ne_compte_pas(self):
+        self.tourner(100)
+        self.heure += 7200
+        self.tourner(100)
+        self.assertEqual(self.b.resume()["suivi"], 200)
+
+    def test_semaine_glissante(self):
+        for jour, utilise in enumerate([80e9] * 7 + [90e9, 91e9, 95e9, 95e9, 99e9, 99e9, 103e9]):
+            self.tourner(100, utilise=utilise)
+            self.heure += self.JOUR - 110
+        self.heure -= self.JOUR
+        r = self.b.resume()
+        self.assertEqual(len(r["jours"]), 7)
+        self.assertTrue(r["complet"])
+        self.assertAlmostEqual(r["disque"], 13e9)
+        self.assertEqual((r["suivi"], r["avant"]["suivi"]), (700, 700))
+        self.heure += 20 * self.JOUR
+        self.tourner(100)
+        self.assertEqual([bool(j["suivi"]) for j in self.b.resume()["jours"]], [False] * 6 + [True])
+
+    def test_autonomie_reelle(self):
+        for charge in range(80, 59, -1):
+            self.tourner(290, batterie={"pourcentage": charge, "secteur": False})
+        self.assertAlmostEqual(self.b.resume()["autonomie"], 30000, delta=1600)
+        self.tourner(300, batterie={"pourcentage": 60, "secteur": True})
+        self.assertAlmostEqual(self.b.resume()["autonomie"], 30000, delta=1600)
+
+    def test_croissance(self):
+        for nom in ("Movies/rendus", "Documents/a", "Downloads/x"):
+            os.makedirs(os.path.join(self.maison, nom))
+        self.releve(9, {"~/Movies/rendus": 1e9})
+        self.assertFalse(self.b.resume()["croissance"]["compare"])
+        self.releve(7, {"~/Movies/rendus": 2e9, "~/vieux": 5e9, "~/efface": 1e9}, ["~/Documents"])
+        self.releve(3, {"~/Movies/rendus": 7e9})
+        # Documents vient d'être autorisé, « efface » a grossi puis disparu.
+        self.releve(0, {"~/Movies/rendus": 8e9, "~/Documents/a": 9e9, "~/efface": 4e9,
+                        "~/Downloads/x": 5e7})
+        c = self.b.resume()["croissance"]
+        self.assertTrue(c["compare"])
+        self.assertEqual([(p["nom"], p["lieu"], p["octets"]) for p in c["plus"]],
+                         [("rendus", "~/Movies", 6e9)])
+        self.assertEqual((c["libere"], c["moins"]), (5e9, ["vieux"]))
+        # Le numéro reste valable quand le bilan est relu entre-temps.
+        ident = c["plus"][0]["id"]
+        self.assertEqual(self.b.resume()["croissance"]["plus"][0]["id"], ident)
+        with mock.patch.object(bilan, "reveler") as voir:
+            self.b.montrer(ident)
+            self.b.montrer("/etc")
+        self.assertEqual([a[0][0] for a in voir.call_args_list],
+                         [os.path.join(self.maison, "Movies/rendus"), None])
+
+    def test_une_analyse_par_jour(self):
+        for n in (0, 0, 1):
+            self.releve(n, {"~/a": 1e9 + n})
+        self.assertEqual(len(self.ouvrir()._releves), 2)
+
+    def test_amorce_et_fichiers_abimes(self):
+        minute = int(self.heure // 60)
+        champs = dict.fromkeys(mesures.Journal.CHAMPS)
+        self.b.amorcer({minute - 1: dict(champs, cpu=50, recu=1000, disque=40.0),
+                        minute: dict(champs, cpu=100, recu=0, disque=41.0)}, 1000e9)
+        r = self.b.resume()
+        self.assertEqual((r["jours"][-1]["travail"], r["recu"], r["disque"]), (90, 60000, 10e9))
+        self.b.enregistrer()
+        for nom in ("bilan.json", "analyses.json"):
+            with open(os.path.join(self.maison, "d", nom), "w") as f:
+                f.write("{abîmé")
+        self.b = self.ouvrir()
+        self.assertEqual(self.b.resume()["suivi"], 0)
+        self.assertIsNone(self.b.annonce())
+
+    def test_icone_d_une_application_fermee(self):
+        app = os.path.join(self.maison, "Applications", "Figma.app")
+        os.makedirs(app)
+        self.assertEqual(self.b.dossier("Figma"), app)
+        self.b.applications([], {"Figma": self.maison}, 4)
+        self.assertEqual(self.b.dossier("Figma"), self.maison)
+        self.assertIsNone(self.b.dossier("ffmpeg"))
+
+    def test_annonce(self):
+        for utilise in (90e9, 95e9, 102.4e9):
+            self.tourner(100, utilise=utilise, apps=[("python", 200, 1e9)])
+            self.heure += self.JOUR - 110
+        self.heure -= self.JOUR
+        self.assertEqual(self.b.annonce(), (
+            "Votre semaine en bref", "12 Go de plus sur le disque, python en tête."))
+        self.heure -= 6 * 3600  # trop tôt le matin
+        self.assertIsNone(self.b.annonce())
 
 
 class Desinstallation(unittest.TestCase):

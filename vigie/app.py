@@ -5,14 +5,17 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 
 import webview
 
 from vigie import VERSION
 from vigie.applications import Applications
+from vigie.bilan import Bilan
 from vigie.maj import MiseAJour
-from vigie.mesures import Collecteur, Journal
-from vigie.nettoyage import Entretien
+from vigie.mesures import VOLUME, Collecteur, Journal
+from vigie.nettoyage import Entretien, relever_en_arriere_plan
 
 MAC = sys.platform == "darwin"
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -21,9 +24,9 @@ DONNEES = os.path.expanduser(
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
 # Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Le liquide ne disparaît plus en changeant d'onglet."
+NOUVEAU = "Nouveau : l'onglet Bilan, avec ce qui a grossi et ce qui a tourné en 7 jours."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
-ONGLETS = ("stockage", "applications", "nettoyage")
+ONGLETS = ("bilan", "stockage", "applications", "nettoyage")
 CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
 MENUS = {
     "global.quit": "Quitter", "global.cancel": "Annuler",
@@ -66,7 +69,10 @@ class Preferences:
         self._valeurs = {
             "epingle": False, "position": None, "version": None, "signalees": {},
             "barre": ["cpu", "ram", "disque"], "chiffre": None, "couleur": False,
-            "alertes": ["cpu", "ram", "disque", "batterie"], "raccourci": False}
+            "alertes": ["cpu", "ram", "disque", "batterie"], "raccourci": False,
+            # Bulle du lundi, dernière semaine annoncée, et empreinte de l'app qui a eu
+            # l'accès aux dossiers : une autre empreinte ferait revenir les demandes de macOS.
+            "lundi": True, "semaine": None, "acces": None}
         try:
             with open(self._fichier, encoding="utf-8") as f:
                 self._valeurs.update(json.load(f))
@@ -134,6 +140,15 @@ class Pont:
     def desinstaller(self, ident, traces, donnees):
         return self._v.applications.desinstaller(str(ident), bool(traces), bool(donnees))
 
+    def bilan(self):
+        return dict(self._v.bilan.resume(), lundi=self._v.prefs["lundi"])
+
+    def montrer_bilan(self, ident):
+        return self._v.bilan.montrer(str(ident))
+
+    def icone_bilan(self, nom):
+        return self._v.dessin(self._v.bilan.dossier(str(nom)))
+
     def preferences(self):
         return {"epingle": self._v.prefs["epingle"], "icone_visible": self._v.icone_visible()}
 
@@ -179,8 +194,15 @@ class Pont:
 class Vigie:
     def __init__(self, discret=False):
         self.prefs = Preferences()
-        self.collecteur = Collecteur(Journal(os.path.join(DONNEES, "historique.json")))
+        journal = Journal(os.path.join(DONNEES, "historique.json"))
+        self.bilan = Bilan(DONNEES)
+        disque = os.statvfs(VOLUME)
+        self.bilan.amorcer(journal.minutes(), disque.f_blocks * disque.f_frsize)
+        self.collecteur = Collecteur(journal, self.bilan)
+        self.collecteur.abonner(self._relever)
+        self._releve_apres = time.time() + 600  # laisse le Mac démarrer tranquille
         self.entretien = Entretien()
+        self.entretien.a_la_fin = self._analyse_finie
         self.applications = Applications()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
@@ -243,6 +265,10 @@ class Vigie:
                 "montrerOnglet" if destination in ONGLETS else "montrerBac",
                 json.dumps(destination)))
 
+    def ouvrir_ailleurs(self, destination):
+        """Depuis le fil principal, que `evaluate_js` ne doit pas bloquer."""
+        threading.Thread(target=self.ouvrir, args=(destination,), daemon=True).start()
+
     def epingler(self, actif):
         """Garde le panneau à l'écran, ou le range dans la barre des menus."""
         self.prefs["epingle"] = actif
@@ -267,7 +293,7 @@ class Vigie:
                 return  # une icône vide serait introuvable
         elif cle == "chiffre":
             valeur = valeur if valeur in CAPSULES else None
-        elif cle in ("couleur", "raccourci"):
+        elif cle in ("couleur", "raccourci", "lundi"):
             valeur = bool(valeur)
         elif cle == "demarrage":
             return self.regler_demarrage(bool(valeur))
@@ -312,6 +338,56 @@ class Vigie:
     def quitter(self):
         self._quitte = True
         self.collecteur.journal.enregistrer()
+        self.bilan.enregistrer()
+
+    # --- Bilan de la semaine ----------------------------------------------
+
+    @staticmethod
+    def _empreinte():
+        try:
+            return int(os.stat(os.path.expanduser(
+                "~/Applications/Vigie.app/Contents/MacOS/Vigie")).st_mtime)
+        except OSError:
+            return None
+
+    def _analyse_finie(self, releve):
+        """L'analyse demandée a réussi : macOS a déjà posé ses questions."""
+        if releve:
+            self.bilan.relever(releve)
+            self.prefs["acces"] = self._empreinte()
+
+    def _relever(self, m):
+        """Une fois par jour, sur secteur, refait l'analyse pour pouvoir comparer.
+
+        Seulement si une analyse a déjà été demandée : Vigie ne doit pas faire
+        apparaître d'elle-même une demande d'accès aux dossiers.
+        """
+        maintenant, dernier = time.time(), self.bilan.dernier_releve()
+        if (not MAC or maintenant < self._releve_apres or not dernier
+                or maintenant - dernier["date"] < 86400
+                or m["batterie"] and not m["batterie"]["secteur"]
+                or self.prefs["acces"] is None or self.prefs["acces"] != self._empreinte()):
+            return
+        self._releve_apres = maintenant + 6 * 3600  # en cas d'échec, pas tout de suite
+
+        def travail():
+            try:
+                self.bilan.relever(relever_en_arriere_plan(m["disque"]["utilise"]))
+            except Exception as e:
+                print("Relevé impossible :", repr(e), file=sys.stderr)
+        threading.Thread(target=travail, daemon=True).start()
+
+    def rendez_vous(self):
+        """La bulle du début de semaine : (titre, détail), une seule fois, ou None."""
+        semaine = self.bilan.semaine()
+        if self.prefs["semaine"] is None:
+            self.prefs["semaine"] = semaine  # la première attend lundi prochain
+        if not self.prefs["lundi"] or self.prefs["semaine"] == semaine:
+            return None
+        annonce = self.bilan.annonce()
+        if annonce:
+            self.prefs["semaine"] = semaine
+        return annonce
 
     # --- Ouverture à la connexion -----------------------------------------
 
