@@ -187,7 +187,7 @@ class Liquide {
   }
   eclabousser(i, x, puissance = 1) {
     const b = this.bacs[i], c = (x - b.x) / b.l * COLS;
-    if (immobile.matches || !b.h) return;
+    if (immobile.matches || !b.h || b.l < 1) return;  // un réservoir replié n'a pas de surface
     for (let j = 0; j < COLS; j++) b.vitesse[j] -= puissance * 260 / b.h * Math.exp(-((j - c) ** 2) / 10);
     this.reveiller();
   }
@@ -261,6 +261,7 @@ class Liquide {
       }
     }
     this.gouttes = this.gouttes.filter((g) => {
+      if (!Number.isFinite(g.x + g.y + g.r)) return false;  // renaîtra à la prochaine mesure
       if (!g.partante) return true;
       const b = this.bacs[g.bac], dansLeau = g.y > this.#surface(b, g.x);
       if (dansLeau && !g.plouf) { g.plouf = true; this.eclabousser(g.bac, g.x, .8); }
@@ -282,6 +283,8 @@ class Liquide {
         }
         for (let j = 0; j < COLS; j++) s[j] = Math.max(0, Math.min(1.02, s[j] + v[j] * pas));
       }
+      // Une valeur impossible se propage à toute la surface et y reste : on repart du niveau mesuré.
+      if (!Number.isFinite(s[0] + v[0])) for (let j = 0; j < COLS; j++) { s[j] = b.profil((j + .5) / COLS) || 0; v[j] = 0; }
       for (let j = 0; j < COLS; j += 4) this.elan = Math.max(this.elan, Math.abs(v[j]) * b.h);
     }
   }

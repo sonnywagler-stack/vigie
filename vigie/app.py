@@ -21,7 +21,7 @@ DONNEES = os.path.expanduser(
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
 # Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Nouveau : l'onglet Applications, pour voir leur place et les désinstaller."
+NOUVEAU = "Le liquide ne disparaît plus en changeant d'onglet."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
 ONGLETS = ("stockage", "applications", "nettoyage")
 CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
