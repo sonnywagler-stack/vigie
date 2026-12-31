@@ -68,6 +68,7 @@ section { animation: venir .3s var(--souple); }
 .vise #etendues { visibility: hidden; }
 .vise #lecture { color: var(--encre); }
 #courbe { display: block; width: 312px; height: 58px; overflow: hidden; }
+#courbe.ouvrable { cursor: pointer; }
 .repere { stroke: var(--trait); }
 .trace { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; stroke: var(--c0); }
 #trace1 { stroke: var(--c1); }

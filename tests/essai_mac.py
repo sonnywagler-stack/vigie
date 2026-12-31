@@ -285,7 +285,8 @@ def batterie_simulee(bouton, panneau):
 def bilan_semaine(js, bouton):
     """Après une première analyse : relevé, comparaison, puis bulle du lundi."""
     b = v._barre
-    js("document.querySelector('#t-bilan').click()")
+    js("document.querySelector('#t-bilan').click();"
+       "document.querySelector('[data-epoque=semaine]').click()")
     verifier("sept jours", attendre(lambda: js("document.querySelectorAll('#bi-jours li').length") == 7, 8))
     r = v.bilan.resume()
     print("bilan :", {c: r[c] for c in ("suivi", "recu", "envoye", "disque", "autonomie", "complet")},
@@ -684,6 +685,40 @@ def disque_externe(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def pourquoi_ca_rame(js):
+    """Tous les cœurs occupés une minute : Vigie doit nommer Python, ou avouer ne pas savoir."""
+    calcul = [subprocess.Popen([sys.executable, "-c", "while True: pass"])
+              for _ in range(os.cpu_count() or 1)]
+    debut = time.time() // 60
+    try:
+        trouve = attendre(lambda: [r for r in v.causes.ralentissements()
+                                   if r["fin"] >= debut and r["secondes"] >= 40], 100)
+    finally:
+        for p in calcul:
+            p.kill()
+            p.wait()
+    print("ralentissements :", v.causes.ralentissements())
+    verifier("ralentissement vu", bool(trouve))
+    verifier("Python nommé", "python" in (trouve[-1]["nom"] or "").lower() if trouve else None)
+    js("journeeLue = -1e9; document.querySelector('.vers-pourquoi').click()")
+    attendre(lambda: js("jourVu() && !!journee.ralentissements.length"), 8)
+    js("choisirMoment(journee.ralentissements.at(-1).pic)")
+    time.sleep(3)
+    print("page :", js("['titre', 'detail', 'quand', 'phrase', 'apps', 'memoires', 'liste']"
+                       ".map(n => document.querySelector('#pq-' + n).innerText).join(' | ')"))
+    capture("32-pourquoi")
+    js("document.querySelector('#t-direct').click()")
+    v.widget.evaluate_js("choisir('cpu'); etendre(60)")
+    time.sleep(1.5)
+    verifier("applications d'une heure", v.widget.evaluate_js(
+        "(passe.applications ?? []).filter(Boolean).length") > 2)
+    v.pont_essai = app.Pont(v)
+    v.pont_essai.ouvrir_moment(int(time.time()) - 120)
+    verifier("le panneau ouvre le moment", attendre(
+        lambda: js("vue === 'bilan' && epoque === 'jour' && choisie !== null"), 8))
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -856,6 +891,7 @@ def essai():
     fichiers_oublies(js)
     caches_montage(js)
     disque_externe(js)
+    pourquoi_ca_rame(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

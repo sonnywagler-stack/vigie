@@ -40,9 +40,18 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
   - Les applications flottent en gouttes, d'autant plus grosses qu'elles
     consomment. On peut les attraper et les lancer.
   - Glisser sur les courbes du bas remonte les deux dernières minutes.
-- **Bilan** : les 7 derniers jours. Ce qui a changé sur le disque, le trafic réseau,
-  l'autonomie réelle, le travail du processeur jour par jour, et les applications qui
-  en ont pris le plus.
+- **Bilan, 24 heures** : pourquoi ça a ramé. Chaque ralentissement est daté, avec sa
+  cause (processeur saturé, mémoire saturée ou surchauffe) et l'application
+  responsable. Glisser sur la courbe rend au réservoir son état de ce moment-là. Le
+  panneau fait de même sur ses courbes d'une heure et de 24 heures.
+  - Une minute compte comme lente si le processeur a passé 20 secondes au-dessus de
+    85 %, si macOS a signalé une mémoire critique ou un Mac trop chaud, ou s'il a
+    déplacé beaucoup de mémoire vers le disque.
+  - Vigie garde des noms d'applications et des chiffres, sur ce Mac et pour un jour. Elle
+    ne voit pas une application qui se fige seule pendant que le reste va bien.
+- **Bilan, 7 jours** : ce qui a changé sur le disque, le trafic réseau, l'autonomie
+  réelle, le travail du processeur jour par jour, et les applications qui en ont pris le
+  plus.
   - « Ce qui a grossi » compare deux analyses du stockage. Après la première, Vigie
     la refait une fois par jour, au ralenti et seulement sur secteur.
   - Le lundi, une bulle résume la semaine. Elle se coupe dans l'onglet.
@@ -58,10 +67,10 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
   - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
     et vos documents ne sont jamais proposés.
   - **Montage** : caches et rendus de DaVinci Resolve, Premiere Pro et After Effects, à
-    leurs emplacements habituels sur ce Mac, et sur les disques externes choisis. Ils vont à la corbeille, logiciel fermé, et
-    ceux qui n'ont pas servi depuis 30 jours sont cochés d'avance ; les proxys et médias
-    optimisés, jamais. Pour Final Cut Pro, iMovie et CapCut, Vigie mesure la place prise
-    et indique où la libérer dans le logiciel.
+    leurs emplacements habituels sur ce Mac, et sur les disques externes choisis. Ils
+    vont à la corbeille, logiciel fermé, et ceux qui n'ont pas servi depuis 30 jours sont
+    cochés d'avance ; les proxys et médias optimisés, jamais. Pour Final Cut Pro, iMovie
+    et CapCut, Vigie mesure la place prise et indique où la libérer dans le logiciel.
   - **Doublons** : fichiers de plus de 1 Mo au contenu strictement identique, comparé
     en entier. Les copies choisies vont à la corbeille et un exemplaire reste toujours
     en place. Les projets de code, les photothèques et les dossiers que gère une

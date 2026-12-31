@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vigie import (VERSION, applications, bilan, doublons, maj, mesures, nettoyage,  # noqa: E402
+from vigie import (VERSION, applications, bilan, causes, doublons, maj, mesures, nettoyage,  # noqa: E402
                    disques, montage, oublies, restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -486,6 +486,145 @@ class BilanHebdomadaire(unittest.TestCase):
             "Votre semaine en bref", "12 Go de plus sur le disque, python en tête."))
         self.heure -= 6 * 3600  # trop tôt le matin
         self.assertIsNone(self.b.annonce())
+
+
+class PourquoiCaRame(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.heure = [1.7e9 // 60 * 60]
+        self.echange = 0
+        self.c, self.j = self.ouvrir(), mesures.Journal(None, lambda: self.heure[0])
+
+    def ouvrir(self):
+        return causes.Causes(os.path.join(self.tmp, "causes.json"), lambda: self.heure[0], 8)
+
+    def vivre(self, secondes, cpu, apps=(), pression="normale", chaleur=0, echange=0, pas=1):
+        """`apps` : (nom, part du processeur entier en %, mémoire en Mo)."""
+        for s in range(0, secondes, pas):
+            self.echange += echange * 1e6 * pas / 60
+            self.c.ajouter(cpu, pression, chaleur, self.echange)
+            self.j.ajouter({"cpu": cpu, "ram": 60})
+            if s % 3 == 0:
+                self.c.applications([{"nom": n, "cpu": 8 * p, "memoire": m * 1e6}
+                                     for n, p, m in apps])
+            self.heure[0] += pas
+
+    CALME = (("Safari", 6, 900), ("Figma", 3, 700))
+
+    def test_journee_ordinaire(self):
+        self.vivre(1800, 40, self.CALME, "elevee")  # la pression seule ne ralentit rien
+        self.vivre(60, 60, self.CALME)
+        self.vivre(15, 100, self.CALME)  # trop court pour se sentir
+        self.vivre(45, 10, self.CALME)
+        self.assertEqual(self.c.ralentissements(), [])
+
+    def test_processeur(self):
+        self.vivre(300, 10, self.CALME)
+        debut = self.heure[0] // 60
+        self.vivre(120, 97, (("ffmpeg", 80, 500), ("Safari", 6, 900)))
+        self.vivre(120, 20, self.CALME)  # une accalmie ne coupe pas l'épisode en deux
+        self.vivre(60, 97, (("ffmpeg", 80, 500),))
+        self.vivre(300, 10, self.CALME)
+        self.vivre(60, 10, self.CALME)
+        self.vivre(25, 95, (("Spotlight", 70, 100),))
+        self.vivre(95, 5)
+        long, court = self.c.ralentissements()
+        self.assertEqual((long["debut"], long["fin"], long["secondes"], long["cause"],
+                          long["nom"]), (debut, debut + 4, 300, "cpu", "ffmpeg"))
+        self.assertIn(long["pic"], (debut, debut + 1, debut + 4))
+        self.assertEqual(long["phrase"], "ffmpeg faisait l'essentiel du travail du processeur.")
+        self.assertEqual((court["secondes"], court["nom"]), (25, "Spotlight"))
+        self.assertIn("indexait vos fichiers", court["conseil"])
+
+    def test_plusieurs_ou_inconnues(self):
+        self.vivre(60, 100, (("A", 35, 1), ("B", 30, 1), ("C", 25, 1), ("D", 5, 1)))
+        self.vivre(600, 10)
+        self.vivre(60, 100, (("cc", 6, 1),))
+        self.vivre(60, 10)
+        plusieurs, inconnues = self.c.ralentissements()
+        self.assertEqual(plusieurs["phrase"], "Plusieurs applications travaillaient à la fois, "
+                                              "surtout A, B et C.")
+        self.assertIsNone(inconnues["nom"])
+        self.assertIn("ne sait pas nommer", inconnues["phrase"])
+
+    def test_memoire_et_chaleur(self):
+        gros = (("Final Cut Pro", 30, 9800), ("Safari", 5, 2000), ("Figma", 2, 700))
+        self.vivre(120, 50, gros, "elevee", echange=600)
+        self.vivre(600, 10, self.CALME)
+        self.vivre(60, 50, gros, "critique")
+        self.vivre(600, 10, self.CALME)
+        self.vivre(120, 95, (("Blender", 90, 100),), chaleur=2)
+        self.vivre(60, 10)
+        lente, critique, chaude = self.c.ralentissements()
+        self.assertEqual((lente["cause"], lente["nom"], lente["secondes"]),
+                         ("ram", "Final Cut Pro", 120))
+        self.assertIn("occupait 9,1 Go de mémoire, devant Safari (1,9 Go) et Figma (668 Mo)",
+                      lente["phrase"])
+        self.assertIn("a écrit 1,1 Go de mémoire sur le disque", lente["phrase"])
+        self.assertNotIn("disque", critique["phrase"])
+        self.assertEqual((chaude["cause"], chaude["nom"]), ("chaleur", "Blender"))
+        self.assertIn("refroidir", chaude["conseil"])
+
+    def test_mac_deborde_ou_endormi(self):
+        self.vivre(60, 100, (("X", 90, 1),), pas=10)  # une mesure toutes les dix secondes
+        self.assertEqual(self.c.ralentissements()[0]["secondes"] >= 50, True)
+        self.heure[0] += 3600 * 5
+        self.vivre(5, 100, (("X", 90, 1),))  # le réveil : la nuit ne compte pas
+        self.assertEqual(len(self.c.ralentissements()), 1)
+
+    def test_garde_un_jour(self):
+        self.vivre(120, 97, (("ffmpeg", 80, 500),))
+        self.vivre(60, 10, self.CALME)
+        self.c.enregistrer()
+        autre = self.ouvrir()
+        self.assertEqual(autre.ralentissements(), self.c.ralentissements())
+        self.heure[0] += 86400
+        autre.ajouter(10, None, None, 0)
+        self.assertEqual(autre.ralentissements(), [])
+        for abime in ("[]", '{"noms": [], "minutes": [[1, 2]]}', "{", '{"noms": 1}'):
+            with open(os.path.join(self.tmp, "causes.json"), "w") as f:
+                f.write(abime)
+            self.assertEqual(self.ouvrir().ralentissements(), [])
+
+    def test_journee(self):
+        vide = causes.Causes().journee(mesures.Journal())
+        self.assertEqual((vide["ralentissements"], vide["depuis"], len(vide["cpu"])),
+                         ([], None, 1440))
+        self.vivre(120, 97, (("ffmpeg", 80, 500), ("Safari", 6, 900)))
+        self.vivre(600, 10, self.CALME)
+        j = json.loads(json.dumps(self.c.journee(self.j)))
+        self.assertEqual({len(j[c]) for c in ("cpu", "ram", "apps", "memoires")}, {1440})
+        pic = j["ralentissements"][0]["pic"] - j["debut"]
+        self.assertEqual((j["cpu"][pic], j["ram"][pic]), (97, 60))
+        self.assertEqual({j["noms"][i]: v for i, v in j["apps"][pic]}, {"ffmpeg": 80, "Safari": 6})
+        self.assertIsNone(j["apps"][0])
+        self.assertEqual(j["depuis"], j["ralentissements"][0]["debut"])
+
+    def test_pire_minute(self):
+        debut = self.heure[0]
+        self.vivre(120, 10, self.CALME)
+        self.vivre(60, 97, (("ffmpeg", 80, 500),))
+        self.vivre(180, 10, self.CALME)
+        self.assertEqual(self.c.pire_minute(debut, 300), debut + 120)
+        self.assertEqual(self.c.pire_minute(debut + 180, 60), debut + 180)
+        self.assertEqual(self.c.pire_minute(debut - 6000, 300), debut - 6000)  # rien de connu
+
+    def test_dix_plus_longs(self):
+        for i in range(12):
+            self.vivre(60 * (1 + i % 3), 97, (("ffmpeg", 80, 500),))
+            self.vivre(300, 10)
+        tous = self.c.journee(self.j)["ralentissements"]
+        self.assertEqual((len(tous), sum("liste" in e for e in tous)), (12, 10))
+
+    def test_points_d_une_courbe(self):
+        self.vivre(600, 10, self.CALME)
+        serie = self.j.serie(("cpu",), 60)
+        points = self.c.a_chaque_point("apps", serie)
+        self.assertEqual(len(points), len(serie["valeurs"]["cpu"]))
+        self.assertEqual((points[0], points[-2]), (None, [("Safari", 6), ("Figma", 3)]))
+        jour = self.c.a_chaque_point("memoires", self.j.serie(("ram",), 1440))
+        self.assertEqual((len(jour), jour[-1][0]), (288, ("Safari", 900)))
 
 
 class Desinstallation(unittest.TestCase):

@@ -140,6 +140,7 @@ NOMS_SYSTEME = (("WindowServer", "Affichage de macOS"), ("kernel_task", "Noyau d
                 ("com.apple.WebKit", "Pages web"), ("backupd", "Time Machine"),
                 ("mDNSResponder", "Réseau de macOS"), ("cloudd", "iCloud"),
                 ("nsurlsessiond", "Téléchargements de macOS"),
+                ("photoanalysisd", "Analyse de Photos"), ("mediaanalysisd", "Analyse de Photos"),
                 ("softwareupdated", "Mise à jour de macOS"))
 
 
@@ -433,9 +434,9 @@ class Journal:
             for vieille in [m for m in self._minutes if m <= self._cours - self.DUREE]:
                 del self._minutes[vieille]
 
-    def serie(self, champs, minutes):
+    def serie(self, champs, minutes, pas=None):
         """Points réguliers jusqu'à maintenant, None quand Vigie ou le Mac ne tournait pas."""
-        pas = 1 if minutes <= 60 else 5
+        pas = pas or (1 if minutes <= 60 else 5)
         fin = int(self._horloge() // 60)
         debut = (fin // pas) * pas - minutes + pas
         with self._verrou:
@@ -478,10 +479,10 @@ class Journal:
 class Collecteur:
     """Mesure la machine chaque seconde dans un fil d'exécution séparé."""
 
-    def __init__(self, journal=None, bilan=None):
+    def __init__(self, journal=None, bilan=None, causes=None):
         self._verrou = threading.Lock()
         self.journal = journal or Journal()
-        self.bilan = bilan
+        self.bilan, self.causes = bilan, causes
         self._instantane = None
         self._machine = None
         self._abonnes = []
@@ -566,6 +567,8 @@ class Collecteur:
         if self.bilan:
             self.bilan.ajouter(cpu, debits["recu"], debits["envoye"], disque["utilise"],
                                m["batterie"])
+        if self.causes:
+            self.causes.ajouter(cpu, ram["pression"], m["thermique"], ram["echange"])
         return m
 
     # --- Détails lus seulement quand le panneau les montre ------------------
@@ -721,6 +724,8 @@ class Collecteur:
         self._dossiers = dossiers
         if self.bilan:
             self.bilan.applications(apps, dossiers, psutil.cpu_count() or 1)
+        if self.causes:
+            self.causes.applications(apps)
         return {"applications": gourmands(apps, 8)}
 
     def dossier_application(self, nom):

@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.12",
+    "points": [
+      "Pourquoi ça a ramé ? L'onglet Bilan montre vos dernières 24 heures et nomme l'application en cause à chaque ralentissement.",
+      "Glissez sur la courbe : le réservoir et ses gouttes reprennent leur état de ce moment-là.",
+      "Vigie dit aussi quand macOS travaillait seul : Spotlight, Time Machine, analyse de vos photos ou surchauffe.",
+      "Dans le panneau, survolez les courbes d'une heure ou de 24 heures pour voir les applications d'alors. Un clic ouvre le détail."
+    ]
+  },
+  {
     "version": "1.11",
     "points": [
       "L'onglet Stockage montre vos disques externes : place libre, dossiers les plus lourds et fichiers de plus de 200 Mo.",

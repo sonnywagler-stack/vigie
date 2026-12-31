@@ -26,7 +26,7 @@ function places() {
     presents.forEach((_, i) => { sortie[i] = { x, l: poids[i] * unite, a: 1 }; x += poids[i] * unite + vide; });
     sortie[NET].x = total;
   } else {
-    sortie[vue === "nettoyage" ? NET : DISQUE] = { x: 0, l: G, a: 1 };
+    sortie[vue === "nettoyage" ? NET : jourVu() ? bacDuMoment() : DISQUE] = { x: 0, l: G, a: 1 };
   }
   return sortie;
 }
@@ -66,7 +66,10 @@ function classer() {
   eau.reveiller(2200);
 }
 function ouvrirBac(cle) { ouvert = ouvert === cle ? null : cle; classer(); if (derniere) dessiner(derniere); }
-function montrerOnglet(nom) { choisir($(`#t-${nom}`)); }
+function montrerOnglet(nom) {
+  if (nom === "bilan") choisirEpoque("semaine");  // la bulle du lundi parle de la semaine
+  choisir($(`#t-${nom}`));
+}
 // Appelée par le panneau : montre directement le réservoir demandé.
 function montrerBac(cle) { choisir($("#t-direct")); ouvert = cle; classer(); if (derniere) dessiner(derniere); }
 
@@ -105,7 +108,7 @@ function choisir(o, focus) {
   viser(null);
   classer();
   if (vue === "applications" && !apps) lireApplications();
-  if (vue === "bilan") lireBilan();
+  if (vue === "bilan") lireEpoque();
   gouttesDisque();
   if (derniere) dessiner(derniere);
 }
@@ -265,6 +268,7 @@ function listeProcessus(ol, liste, tri, bac) {
 }
 
 function gouttesProcessus(m) {
+  if (jourVu()) return gouttesMoment();
   const infos = (p, nombreAffiche) => ({ id: p.nom, nom: p.nom, valeur: nombreAffiche, titre: p.nom, detail: `${pct(p.cpu)} du processeur, ${memoire(p.memoire)}` });
   eau.definirGouttes(CPU, m.applications.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), taille: Math.min(1.2, p.cpu / 100) * .5 })));
   eau.definirGouttes(RAM, m.applications.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), taille: p.memoire / m.ram.total * 1.6 })));
@@ -294,6 +298,7 @@ function dessinerBacs(m) {
   texteBac("disque", pct(plein), `${octets((externe ?? m.disque).disponible)} libres`);
   $(".bac[data-cle=disque] .nom").textContent = externe?.nom ?? "Stockage";
   if (m.batterie) texteBac("bat", pct(m.batterie.pourcentage), etatBatterie(m.batterie));
+  if (jourVu()) niveauMoment();
 
   // L'agitation dit l'activité : plus ça travaille, plus ça ondule.
   eau.bacs[CPU].agitation = 1 + cpu / 12;
@@ -335,7 +340,7 @@ function dessiner(m) {
   }
   if (vue === "stockage") dessinerStockage(m);
   if (vue === "machine") dessinerFiche(m);
-  if (vue === "bilan" && performance.now() - bilanLu > 60000) lireBilan();
+  if (vue === "bilan" && performance.now() - (jourVu() ? journeeLue : bilanLu) > 60000) lireEpoque();
   ecrireTemps(m);
 }
 

@@ -101,7 +101,7 @@ function resumer(vide) {
   if (visee !== null && trace) {
     const n = trace.series[0].length, i = Math.min(n - 1, Math.max(0, Math.round(visee / LARGE * (n - 1)))), depuis = (n - 1 - i) * trace.pas;
     const quand = trace.pas === 1 ? (depuis ? `Il y a ${depuis >= 60 ? `1 min ${String(depuis % 60).padStart(2, "0")}` : `${depuis} s`}` : "Maintenant")
-      : new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" }).format(new Date((passe.debut + i * passe.pas) * 1000));
+      : heure(passe.debut + i * passe.pas);
     const v = trace.series.map((s) => s[i]);
     t = `${quand} : ` + (v[0] == null ? "pas de mesure" : enDebit() ? v.map((x, k) => `${SIGNES_DEBIT[trace.champs[k]]} ${debit(x)}`).join("  ") : pct(v[0]));
     viser(i / (n - 1) * LARGE, v);
@@ -115,9 +115,16 @@ function resumer(vide) {
     }
   }
   $("#direct").classList.toggle("vise", visee !== null && !!trace);
+  courbe.classList.toggle("ouvrable", !!applicationsVisees());
   $("#lecture").textContent = t;
 }
 let visee = null;
+// Le point visé d'une courbe d'une heure ou d'un jour, et les applications de ce moment-là.
+function applicationsVisees() {
+  if (visee === null || !trace || trace.pas === 1 || !passe?.applications) return null;
+  const n = passe.applications.length, i = Math.min(n - 1, Math.max(0, Math.round(visee / LARGE * (n - 1))));
+  return { instant: passe.debut + i * passe.pas, applications: passe.applications[i] };
+}
 function viser(x, valeurs = []) {
   const g = $("#viseur");
   g.toggleAttribute("hidden", x === null);
@@ -131,8 +138,10 @@ function viser(x, valeurs = []) {
     g.append(c);
   });
 }
-courbe.addEventListener("pointermove", (e) => { visee = e.clientX - courbe.getBoundingClientRect().left; resumer(!trace); });
-courbe.addEventListener("pointerleave", () => { visee = null; resumer(!trace); });
+const survoler = (x) => { visee = x; resumer(!trace); if (derniere && ["cpu", "ram"].includes(choix)) lister(); };
+courbe.addEventListener("pointermove", (e) => survoler(e.clientX - courbe.getBoundingClientRect().left));
+courbe.addEventListener("pointerleave", () => survoler(null));
+courbe.addEventListener("click", () => { const v = applicationsVisees(); if (v) api().ouvrir_moment(v.instant, passe.pas); });
 
 async function lirePasse(force) {
   const m = duree1(), pour = `${choix} ${m}`;
@@ -251,7 +260,9 @@ function montrer(titre, liste, vide = "") {
 }
 const lignesApps = (apps, valeur) => apps.map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, texte: a.nom, valeur: valeur(a) }));
 function lister() {
-  const m = derniere, c = complement[choix];
+  const m = derniere, c = complement[choix], alors = applicationsVisees();
+  if (alors) return montrer(`À ${heure(alors.instant)}`, lignesApps((alors.applications ?? []).map(([nom, v]) => ({ nom, v })),
+    ({ v }) => (choix === "cpu" ? pct(v * m.cpu.coeurs.length) : memoire(v * 1e6))), "Vigie n'a pas retenu les applications de ce moment.");
   if (choix === "ram") return montrer("Applications les plus gourmandes", lignesApps(m.applications.memoire.slice(0, 3), (a) => memoire(a.memoire)));
   if (choix === "disque") return montrer("Libérer de la place", [
     { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => api().ouvrir("stockage") },

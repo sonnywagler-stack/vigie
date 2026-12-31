@@ -8,11 +8,13 @@ import sys
 import threading
 import time
 
+import psutil
 import webview
 
 from vigie import VERSION
 from vigie.applications import Applications
 from vigie.bilan import Bilan
+from vigie.causes import Causes
 from vigie.disques import Disques
 from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
@@ -241,7 +243,18 @@ class Pont:
 
     def historique(self, champs, minutes):
         connus = [c for c in champs if c in Journal.CHAMPS]
-        return self._v.collecteur.journal.serie(connus, 1440 if minutes == 1440 else 60)
+        serie = self._v.collecteur.journal.serie(connus, 1440 if minutes == 1440 else 60)
+        champ = {"cpu": "apps", "ram": "memoires"}.get(connus[0]) if connus else None
+        if champ:  # au passage de la souris, le panneau nomme les applications d'alors
+            serie["applications"] = self._v.causes.a_chaque_point(champ, serie)
+        return serie
+
+    def journee(self):
+        return self._v.causes.journee(self._v.collecteur.journal)
+
+    def ouvrir_moment(self, instant, duree=60):
+        """Montre dans la grande fenêtre ce qui se passait à ce point d'une courbe."""
+        self._v.ouvrir("moment", self._v.causes.pire_minute(int(instant), int(duree)))
 
     def reglages(self):
         return self._v.reglages()
@@ -284,7 +297,8 @@ class Vigie:
         self.bilan = Bilan(DONNEES)
         disque = os.statvfs(VOLUME)
         self.bilan.amorcer(journal.minutes(), disque.f_blocks * disque.f_frsize)
-        self.collecteur = Collecteur(journal, self.bilan)
+        self.causes = Causes(os.path.join(DONNEES, "causes.json"), coeurs=psutil.cpu_count())
+        self.collecteur = Collecteur(journal, self.bilan, self.causes)
         self.collecteur.abonner(self._relever)
         self.collecteur.abonner(self._guetter_version)
         self._releve_apres = time.time() + 600  # laisse le Mac démarrer tranquille
@@ -345,7 +359,7 @@ class Vigie:
         from PyObjCTools import AppHelper
         AppHelper.callAfter(fonction, *args)
 
-    def ouvrir(self, destination=None):
+    def ouvrir(self, destination=None, instant=None):
         if MAC:
             self._sur_le_fil(self._barre.dock, True)
         self.principale.show()
@@ -355,9 +369,9 @@ class Vigie:
             self._sur_le_fil(self.principale.native.deminiaturize_, None)
         if destination:
             self.principale.evaluate_js("%s(%s)" % (
-                "montrerVersion" if destination == "version"
-                else "montrerOnglet" if destination in ONGLETS else "montrerBac",
-                json.dumps(destination)))
+                {"version": "montrerVersion", "moment": "montrerMoment"}.get(destination)
+                or ("montrerOnglet" if destination in ONGLETS else "montrerBac"),
+                json.dumps(instant if destination == "moment" else destination)))
 
     def ouvrir_ailleurs(self, destination):
         """Depuis le fil principal, que `evaluate_js` ne doit pas bloquer."""
@@ -435,6 +449,7 @@ class Vigie:
         self._quitte = True
         self.collecteur.journal.enregistrer()
         self.bilan.enregistrer()
+        self.causes.enregistrer()
 
     # --- Bilan de la semaine ----------------------------------------------
 

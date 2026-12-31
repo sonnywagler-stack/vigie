@@ -111,9 +111,29 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .fichiers span, .fichiers small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fichiers small { color: var(--encre2); font-size: 12px; }
 
-#bilan > h2, #bilan > .titre h2:not(.grand) { font-size: 16px; }
-#bilan > h2, #bilan > .titre:not(:first-child) { margin-top: 26px; }
+#bi-semaine > h2, #bi-semaine > .titre h2, #pq h2 { font-size: 16px; }
+#bi-semaine > h2, #bi-semaine > .titre { margin-top: 26px; }
 #bilan .aide { margin-top: 3px; }
+#pq-cadre { position: relative; height: 142px; margin-top: 6px; }
+@media (max-height: 680px) { #pq-cadre { height: 104px; } }
+#pq-courbe { cursor: pointer; position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 12px; touch-action: none; }
+#pq .cles { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 12px; color: var(--encre2); }
+#pq .cles i { display: inline-block; width: 9px; height: 9px; border-radius: 9px; margin-right: 6px; }
+#pq-cle i { background: var(--disque); border-radius: 2px !important; }
+#pq-quand { margin-top: 20px; }
+#pq-phrase { margin-top: 3px; max-width: 72ch; min-height: 19px; }
+#pq-colonnes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 34px; margin-top: 12px; min-height: 128px; align-content: start; }
+#pq h3 { font-size: 12px; font-weight: 550; color: var(--encre2); margin-bottom: 2px; }
+#pq-colonnes li { grid-template-columns: 26px minmax(0, 1fr) auto; gap: 11px; padding: 5px 10px; }
+#pq-colonnes li.vide { grid-template-columns: 1fr; color: var(--encre2); }
+#pq-colonnes img, #pq-colonnes li > i { width: 26px; height: 26px; border-radius: 7px; font-size: 12px; }
+#pq-tous { margin-top: 22px; }
+#pq-liste button { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 14px; width: 100%; padding: 8px 10px; text-align: left; border-radius: 12px; }
+#pq-liste li { display: block; padding: 0; }
+#pq-liste button[aria-pressed="true"] { background: rgb(255 255 255 / .13); }
+#pq-liste img, #pq-liste button > i { width: 36px; height: 36px; border-radius: 9px; }
+#pq-liste button > i { background: rgb(255 255 255 / .1); }
+.vers-pourquoi { margin-top: 14px; }
 #bi-chiffres { display: flex; flex-wrap: wrap; gap: 14px 38px; margin: 18px 0 0; }
 #bi-chiffres dt { color: var(--encre2); font-size: 12px; }
 #bi-chiffres dd { margin: 1px 0 0; font-size: 20px; font-weight: 700; white-space: nowrap; }
@@ -129,7 +149,7 @@ nav button[aria-selected="true"] { color: var(--fond); }
 #bi-jours li:last-child span { color: var(--encre); font-weight: 600; }
 #bi-apps li { grid-template-columns: 36px minmax(0, 1fr) minmax(60px, 130px) 48px; }
 #bi-apps .trait { grid-column: auto; --c: var(--t-cpu); }
-#bi-apps > li > i { display: grid; place-items: center; font-style: normal; font-weight: 650; color: var(--encre2); }
+#bi-apps > li > i, #pq-colonnes li > i, #pq-liste button > i { display: grid; place-items: center; font-style: normal; font-weight: 650; color: var(--encre2); }
 #bi-plus li { grid-template-columns: minmax(0, 1fr) 76px auto; }
 
 .filtres { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 0; }

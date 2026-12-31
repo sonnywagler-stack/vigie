@@ -21,6 +21,9 @@ function duree(s) {
   return h ? `${h} h ${String(m).padStart(2, "0")}` : `${m} min`;
 }
 
+const formatHeure = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
+const heure = (s) => formatHeure.format(new Date(s * 1000));
+
 function el(nom, attrs = {}, ...enfants) {
   const n = document.createElement(nom);
   for (const [k, v] of Object.entries(attrs)) {
