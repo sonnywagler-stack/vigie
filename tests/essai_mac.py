@@ -466,6 +466,72 @@ def doublons_et_restes(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def tout_verifier(js):
+    """Les trois recherches d'un coup, puis un seul nettoyage, sur nos fichiers seulement."""
+    maison = os.path.expanduser("~")
+    films = os.path.join(maison, "Movies", "Essai Vigie")
+    caches = os.path.join(maison, "Library", "Caches")
+    original, copie = (os.path.join(films, n) for n in ("plan.mov", "plan copie.mov"))
+    reste, ordinaire = (os.path.join(caches, n) for n in (
+        "com.essaivigie.Disparue", "essai-vigie-cache"))
+    os.makedirs(films)
+    contenu = os.urandom(20 * 10 ** 6)
+    for chemin in (original, copie):
+        with open(chemin, "wb") as f:
+            f.write(contenu)
+        time.sleep(0.05)
+    for dossier, taille in ((reste, 5), (ordinaire, 3)):
+        os.makedirs(dossier)
+        with open(os.path.join(dossier, "x"), "wb") as f:
+            f.write(contenu[:taille * 10 ** 6])
+        os.utime(dossier, (time.time() - 90 * 86400,) * 2)
+    reglages = os.path.join(maison, "Library", "Preferences", "com.essaivigie.Disparue.plist")
+    with open(reglages, "wb") as f:
+        plistlib.dump({"essai": True}, f)
+    os.utime(reglages, (time.time() - 90 * 86400,) * 2)
+
+    js("document.querySelector('#t-nettoyage').click();"
+       "document.querySelector('[data-mode=tout]').click();"
+       "document.querySelector('#scanner').click()")
+    debut = time.time()
+    verifier("tout est vérifié", attendre(
+        lambda: not js("document.querySelector('#net-relire').hidden"), 240))
+    print("en %.1f s :" % (time.time() - debut), js(
+        "[...document.querySelectorAll('.carte')].map(c => c.innerText.replace(/\\n+/g, ' ')).join(' | ')"
+        " + ' => ' + document.querySelector('#net-titre').textContent"))
+    noms = lambda cle: js("casesDe('%s').map(c => c.dataset.nom).join('/')" % cle).split("/")  # noqa: E731
+    verifier("un reste ne compte qu'une fois", ("com.essaivigie.Disparue" in noms("caches"),
+                                                "Disparue" in noms("restes")), (False, True))
+    verifier("cache ordinaire trouvé", "essai-vigie-cache" in noms("caches"))
+    time.sleep(1)
+    capture("24-tout")
+    # Ne garder que nos fichiers.
+    js("for (const [cle, notre] of [['caches', (c) => c.dataset.nom === 'essai-vigie-cache'],"
+       " ['restes', (c) => c.dataset.nom === 'Disparue'],"
+       " ['doublons', (c) => c.closest('.doublon').textContent.includes('Essai Vigie')]])"
+       " for (const c of casesDe(cle)) if (c.checked && !notre(c)) c.click()")
+    verifier("nos fichiers seuls", attendre(
+        lambda: js("document.querySelector('#scanner').textContent") == "Nettoyer 28 Mo", 5))
+    js("document.querySelector('#scanner').click()")
+    verifier("un seul accord", attendre(lambda: js("document.querySelector('#confirmer').open"), 8))
+    time.sleep(0.6)
+    capture("25-tout-confirmer")
+    js("document.querySelector('#confirmer .principal').click()")
+    verifier("tout est parti", attendre(lambda: not os.path.exists(copie)
+                                        and not os.path.exists(reste)
+                                        and not os.path.exists(reglages)
+                                        and not os.listdir(ordinaire), 20))
+    verifier("l'original reste", os.path.exists(original))
+    verifier("relu ensuite", attendre(lambda: not js(
+        "document.querySelector('#net-titre').textContent").endswith("en cours"), 60))
+    print("message :", js("document.querySelector('#message').textContent"))
+    time.sleep(1)
+    capture("26-tout-apres")
+    shutil.rmtree(films)
+    os.rmdir(ordinaire)
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -634,6 +700,7 @@ def essai():
     annonce_de_version(js)
     desinstallation(js)
     doublons_et_restes(js)
+    tout_verifier(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

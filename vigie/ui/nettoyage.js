@@ -2,20 +2,23 @@
 // Le réservoir contient ce qui est coché ; le reste flotte au-dessus. Cocher un
 // élément le fait tomber dans le liquide, dont le niveau monte d'autant.
 const MODES = {
-  caches: { boite: $("#categories"), titre: "Nettoyage", bouton: "Rechercher", agir: chercherCaches,
+  tout: { boite: $("#tout"), titre: "Nettoyage", bouton: "Tout vérifier", agir: verifierTout,
+    detail: "Vigie cherche d'un seul coup les caches, les fichiers en double et les restes d'applications. Rien ne part sans votre accord. macOS peut vous demander l'accès à vos dossiers." },
+  caches: { boite: $("#categories"), titre: "Caches", bouton: "Rechercher", agir: chercherCaches,
     detail: "Recherche des caches et journaux que macOS et vos applications savent recréer. Vos documents ne sont jamais concernés." },
   doublons: { boite: $("#doublons"), titre: "Fichiers en double", bouton: "Rechercher", agir: chercherDoublons,
     detail: "Vigie compare le contenu des fichiers de plus de 1 Mo de votre dossier personnel, sans rien envoyer hors de ce Mac. Un exemplaire reste toujours en place." },
   restes: { boite: $("#restes"), titre: "Restes d'applications", bouton: "Rechercher", agir: chercherRestes,
     detail: "Recherche de ce que des applications supprimées ont laissé dans votre bibliothèque : caches, réglages, données." },
 };
-for (const m of Object.values(MODES)) Object.assign(m, { bloque: false, relire: null, choix: 0, total: 0, gouttes: [] });
-let mode = "caches";
+for (const m of Object.values(MODES)) Object.assign(m, { etat: "neuf", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] });
+let mode = "tout";
 
 /** Change ce qu'affiche un mode, à l'écran seulement s'il est ouvert. */
 function presenter(cle, changement) {
   Object.assign(MODES[cle], changement);
-  if (cle === mode) afficherMode();
+  if (verifie) resumer();
+  if (cle === mode || mode === "tout") afficherMode();
 }
 function afficherMode() {
   const m = MODES[mode], b = $("#scanner"), relire = $("#net-relire");
@@ -35,10 +38,17 @@ function afficherMode() {
   $("#net-sous").textContent = m.avance == null && m.total ? `sur ${octets(m.total)} trouvés` : "";
   eau.definirGouttes(NET, m.gouttes);
 }
-document.querySelectorAll("#net-mode button").forEach((b) => (b.onclick = () => { mode = b.dataset.mode; viser(null); afficherMode(); }));
+function choisirMode(cle) {
+  mode = cle;
+  viser(null);
+  $("#nettoyage").scrollTop = 0;
+  afficherMode();
+}
+document.querySelectorAll("#net-mode button").forEach((b) => (b.onclick = () => choisirMode(b.dataset.mode)));
 
 const somme = (l) => l.reduce((s, x) => s + Number(x.dataset?.octets ?? x), 0);
 const casesDe = (cle) => [...MODES[cle].boite.querySelectorAll(".elements input")];
+const cochees = (cle) => casesDe(cle).filter((c) => c.checked);
 const goutte = (id, nom, place, total, sort) => ({ id, nom, valeur: octets(place), titre: nom, detail: `${octets(place)}, ${sort}`, taille: place / total * .5 });
 
 /** Une case qui commande toutes les autres, avec son état intermédiaire. */
@@ -81,19 +91,19 @@ function compter(cle) {
 
 /** Lance une recherche, et rend la main à la personne si elle échoue. */
 async function rechercher(cle, recherche) {
-  presenter(cle, { bouton: "Recherche…", bloque: true, relire: null });
+  presenter(cle, { etat: "cherche", bouton: "Recherche…", bloque: true, relire: null });
   try { await recherche(); }
   catch (e) {
     console.error(e);
     dire("La recherche a échoué. Relancez-la.");
-    presenter(cle, { bouton: "Rechercher", bloque: false, avance: null, agir: () => rechercher(cle, recherche) });
+    presenter(cle, { etat: "echec", bouton: "Rechercher", bloque: false, avance: null, agir: () => rechercher(cle, recherche) });
   }
-  dessinerCorbeille();
+  if (!enGroupe) dessinerCorbeille();
 }
-const rien = (cle, titre, detail, agir) => { MODES[cle].boite.replaceChildren(); presenter(cle, { titre, detail, agir, bouton: "Rechercher à nouveau", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] }); };
+const rien = (cle, titre, detail, agir) => { MODES[cle].boite.replaceChildren(); presenter(cle, { etat: "rien", titre, detail, agir, bouton: "Rechercher à nouveau", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] }); };
 function viderReservoir(cle) {
   presenter(cle, { choix: 0, gouttes: [] });
-  if (cle === mode) eau.eclabousser(NET, eau.bacs[NET].l / 2, 2);
+  if (cle === mode || mode === "tout") eau.eclabousser(NET, eau.bacs[NET].l / 2, 2);
 }
 const aLaCorbeille = (r, raison) => (r.nombre ? `${octets(r.octets)} à la corbeille. Videz-la pour récupérer la place.` : "Rien n'a été déplacé.")
   + (r.echecs ? ` ${pluriel(r.echecs, "Un élément reste", "éléments restent")} en place : ${raison}.` : "");
@@ -101,22 +111,26 @@ const aLaCorbeille = (r, raison) => (r.nombre ? `${octets(r.octets)} à la corbe
 // --- Caches -------------------------------------------------------------------------------
 function chercherCaches() {
   return rechercher("caches", async () => {
-    const scan = await api().scanner(), total = scan.categories.reduce((s, c) => s + c.octets, 0);
+    // Le cache d'une application disparue est déjà compté parmi les restes.
+    const scan = await api().scanner(MODES.restes.etat === "trouve"), total = scan.categories.reduce((s, c) => s + c.octets, 0);
     const detail = scan.ignores.length
       ? `Applications ouvertes, laissées de côté : ${scan.ignores.join(", ")}. Quittez-les pour les inclure.`
       : "Vos documents ne sont jamais concernés.";
     if (!total) return rien("caches", "Rien à nettoyer", detail, chercherCaches);
-    presenter("caches", { titre: `${octets(total)} à récupérer`, detail, agir: nettoyer, relire: chercherCaches });
+    presenter("caches", { etat: "trouve", titre: `${octets(total)} à récupérer`, detail, agir: nettoyer, relire: chercherCaches });
     dessinerCategories("caches", scan.categories, false);
   });
 }
-async function nettoyer() {
-  const choix = casesDe("caches").filter((c) => c.checked);
-  if (!await confirmer(`Supprimer ${octets(somme(choix))} ?`, "La suppression est définitive. Les applications recréeront ces fichiers au besoin, et leur prochain lancement peut être un peu plus lent.", "Supprimer")) return;
-  presenter("caches", { bouton: "Suppression…", bloque: true, relire: null });
-  const r = await api().nettoyer(choix.map((c) => c.dataset.id));
-  dire(`${octets(r.libere)} supprimés.` + (r.echecs ? ` ${nombre(r.echecs)} éléments en cours d'utilisation ou protégés ont été conservés.` : ""));
+async function viderCaches() {
+  presenter("caches", { etat: "agit", bouton: "Suppression…", bloque: true, relire: null });
+  const r = await api().nettoyer(cochees("caches").map((c) => c.dataset.id));
   viderReservoir("caches");
+  return { octets: r.libere, echecs: r.echecs };
+}
+async function nettoyer() {
+  if (!await confirmer(`Supprimer ${octets(MODES.caches.choix)} ?`, "La suppression est définitive. Les applications recréeront ces fichiers au besoin, et leur prochain lancement peut être un peu plus lent.", "Supprimer")) return;
+  const r = await viderCaches();
+  dire(`${octets(r.octets)} supprimés.` + (r.echecs ? ` ${nombre(r.echecs)} éléments en cours d'utilisation ou protégés ont été conservés.` : ""));
   chercherCaches();
 }
 
@@ -126,46 +140,56 @@ function chercherRestes() {
     const { categories } = await api().chercher_restes(), total = categories.reduce((s, c) => s + c.octets, 0);
     if (!categories.some((c) => c.elements.length)) return rien("restes", "Aucun reste trouvé", "Vigie ne propose que les fichiers dont l'application a disparu à coup sûr.", chercherRestes);
     const noms = new Set(categories.flatMap((c) => c.elements.map((e) => e.identifiant)));
-    presenter("restes", { titre: `${octets(total)} de restes`, agir: jeterRestes, relire: chercherRestes,
+    presenter("restes", { etat: "trouve", titre: `${octets(total)} de restes`, agir: jeterRestes, relire: chercherRestes,
       detail: `${pluriel(noms.size, "Une application n'est plus", "applications ne sont plus")} sur ce Mac mais y ${noms.size > 1 ? "ont" : "a"} laissé des fichiers.` });
     dessinerCategories("restes", categories, true);
   });
 }
-async function jeterRestes() {
-  const choix = casesDe("restes").filter((c) => c.checked);
-  if (!await confirmer(`Mettre ${octets(somme(choix))} à la corbeille ?`, "Si vous réinstallez une de ces applications, elle repartira de zéro. Vous pourrez ressortir ces fichiers tant que la corbeille n'est pas vidée.", "Mettre à la corbeille")) return;
-  presenter("restes", { bouton: "En cours…", bloque: true, relire: null });
-  dire(aLaCorbeille(await api().jeter_restes(choix.map((c) => c.dataset.id)), "protégé, ou son application est revenue"));
+async function viderRestes() {
+  presenter("restes", { etat: "agit", bouton: "En cours…", bloque: true, relire: null });
+  const r = await api().jeter_restes(cochees("restes").map((c) => c.dataset.id));
   viderReservoir("restes");
+  return r;
+}
+async function jeterRestes() {
+  if (!await confirmer(`Mettre ${octets(MODES.restes.choix)} à la corbeille ?`, "Si vous réinstallez une de ces applications, elle repartira de zéro. Vous pourrez ressortir ces fichiers tant que la corbeille n'est pas vidée.", "Mettre à la corbeille")) return;
+  dire(aLaCorbeille(await viderRestes(), "protégé, ou son application est revenue"));
   chercherRestes();
 }
 
 // --- Fichiers en double -----------------------------------------------------------------------
 let groupes = [];
+function arreterDoublons() {
+  presenter("doublons", { bloque: true });
+  api().arreter_doublons();
+}
 function chercherDoublons() {
   return rechercher("doublons", async () => {
     await api().chercher_doublons();
     MODES.doublons.boite.replaceChildren();
-    presenter("doublons", { titre: "Recherche en cours", bouton: "Arrêter", bloque: false, choix: 0, total: 0, gouttes: [], avance: 0, agir: () => { presenter("doublons", { bloque: true }); api().arreter_doublons(); } });
+    presenter("doublons", { titre: "Recherche en cours", bouton: "Arrêter", bloque: false, choix: 0, total: 0, gouttes: [], avance: 0, agir: arreterDoublons });
     for (;;) {
       const e = await api().etat_doublons();
       if (e.etat !== "en_cours") { presenter("doublons", { avance: null }); finDoublons(e); break; }
       const lecture = e.phase === "lecture";
-      presenter("doublons", { avance: lecture || !e.a_lire ? 0 : e.lu / e.a_lire,
+      presenter("doublons", { avance: lecture || !e.a_lire ? 0 : Math.min(1, e.lu / e.a_lire),
         detail: lecture ? `Lecture de vos dossiers : ${nombre(e.vus)} fichiers.` : `Comparaison : ${octets(e.lu)} sur ${octets(e.a_lire)}.` });
       await new Promise((r) => setTimeout(r, 300));
     }
   });
 }
 function finDoublons(e) {
-  if (e.etat === "arrete") return rien("doublons", "Recherche arrêtée", "Rien n'a été modifié.", chercherDoublons);
+  if (e.etat === "arrete") {
+    rien("doublons", "Recherche arrêtée", "Rien n'a été modifié.", chercherDoublons);
+    return presenter("doublons", { etat: "arrete" });
+  }
   if (e.etat !== "fini") throw new Error(e.message);
   groupes = e.groupes;
   const notes = [e.partages && `${pluriel(e.partages, "Une autre copie partage", "autres copies partagent")} déjà ${e.partages > 1 ? "leur" : "sa"} place avec l'original : ${e.partages > 1 ? "les" : "la"} jeter ne libérerait rien.`,
     e.illisibles && `${pluriel(e.illisibles, "Un dossier protégé n'a", "dossiers protégés n'ont")} pas pu être lu${e.illisibles > 1 ? "s" : ""}.`].filter(Boolean).join(" ");
   if (!groupes.length) return rien("doublons", "Aucun doublon à jeter", notes || "Aucun fichier de plus de 1 Mo n'existe en double dans votre dossier personnel.", chercherDoublons);
   const gain = groupes.reduce((s, g) => s + aGagner(g), 0);
-  presenter("doublons", { titre: `${octets(gain)} en double`, detail: notes || "Les contenus ont été comparés en entier : ces copies sont strictement identiques.", agir: jeterDoublons, relire: chercherDoublons });
+  presenter("doublons", { etat: "trouve", titre: `${octets(gain)} en double`, detail: notes || "Les contenus ont été comparés en entier : ces copies sont strictement identiques.", agir: jeterDoublons, relire: chercherDoublons });
   dessinerDoublons(e.autres);
 }
 const aGagner = (g, cochees = 0) => g.octets * (g.copies.length - 1 - cochees);
@@ -200,19 +224,105 @@ function dessinerDoublons(autres) {
   compterDoublons();
 }
 function compterDoublons() {
-  const cochees = new Set(casesDe("doublons").filter((c) => c.checked).map((c) => c.dataset.id));
-  const restent = groupes.map((g) => [g, aGagner(g, g.copies.filter((c) => cochees.has(c.id)).length)]);
+  const parties = new Set(cochees("doublons").map((c) => c.dataset.id));
+  const restent = groupes.map((g) => [g, aGagner(g, g.copies.filter((c) => parties.has(c.id)).length)]);
   const total = groupes.reduce((s, g) => s + aGagner(g), 0), choix = total - restent.reduce((s, [, r]) => s + r, 0);
   presenter("doublons", { choix, total, bloque: !choix, bouton: choix ? `Jeter ${octets(choix)}` : "Rien de sélectionné",
     gouttes: restent.filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([g, r]) => goutte(g.copies[0].id, g.nom, r, total, "encore en double")) });
 }
-async function jeterDoublons() {
-  const choix = casesDe("doublons").filter((c) => c.checked), n = choix.length;
-  if (!await confirmer(`Mettre ${pluriel(n, "une copie", "copies")} à la corbeille ?`, "Un exemplaire de chaque fichier reste en place. Si un montage ou un projet utilise une de ces copies, il ne la trouvera plus. Vous pourrez les ressortir tant que la corbeille n'est pas vidée.", "Mettre à la corbeille")) return;
-  presenter("doublons", { bouton: "En cours…", bloque: true, relire: null });
-  dire(aLaCorbeille(await api().jeter_doublons(choix.map((c) => c.dataset.id)), "protégé, ou modifié depuis la recherche"));
+async function viderDoublons() {
+  presenter("doublons", { etat: "agit", bouton: "En cours…", bloque: true, relire: null });
+  const r = await api().jeter_doublons(cochees("doublons").map((c) => c.dataset.id));
   viderReservoir("doublons");
+  return r;
+}
+async function jeterDoublons() {
+  const n = cochees("doublons").length;
+  if (!await confirmer(`Mettre ${pluriel(n, "une copie", "copies")} à la corbeille ?`, "Un exemplaire de chaque fichier reste en place. Si un montage ou un projet utilise une de ces copies, il ne la trouvera plus. Vous pourrez les ressortir tant que la corbeille n'est pas vidée.", "Mettre à la corbeille")) return;
+  dire(aLaCorbeille(await viderDoublons(), "protégé, ou modifié depuis la recherche"));
   finDoublons(await api().etat_doublons());
+  dessinerCorbeille();
+}
+
+// --- Tout à la fois -----------------------------------------------------------------------------
+// Une carte par recherche, toujours d'accord avec l'onglet qui la détaille.
+const PARTIES = {
+  caches: { nom: "Caches", sort: "Suppression définitive.", vider: viderCaches },
+  doublons: { nom: "Fichiers en double", sort: "À la corbeille, sauf un exemplaire.", vider: viderDoublons },
+  restes: { nom: "Restes d'applications", sort: "À la corbeille.", vider: viderRestes },
+};
+let verifie = false, enGroupe = false;
+for (const [cle, p] of Object.entries(PARTIES)) {
+  p.case = el("input", { type: "checkbox", checked: true, "aria-label": p.nom, onchange: () => { resumer(); afficherMode(); } });
+  p.texte = el("p");
+  p.poids = el("b");
+  p.detail = el("button", { class: "discret", "aria-label": `Détail : ${p.nom}`, onclick: () => choisirMode(cle) }, "Détail");
+  p.carte = lier(el("div", { class: "categorie carte" }, el("header", {}, p.case, el("div", {}, el("h2", {}, p.nom), p.texte), p.poids, p.detail)), `${NET}:${cle}`);
+}
+const vu = (cle) => ["trouve", "agit"].includes(MODES[cle].etat);
+const retenu = (cle) => (vu(cle) && PARTIES[cle].case.checked ? MODES[cle].choix : 0);
+
+function resumer() {
+  const cles = Object.keys(PARTIES), en = (...etats) => cles.some((c) => etats.includes(MODES[c].etat));
+  for (const [cle, p] of Object.entries(PARTIES)) {
+    const m = MODES[cle], pret = m.etat === "trouve";
+    p.case.disabled = !pret || !m.choix;
+    p.case.style.visibility = m.choix || m.etat === "cherche" ? "" : "hidden";  // rien à décocher
+    p.poids.textContent = vu(cle) && m.choix ? octets(m.choix) : "";
+    p.detail.hidden = !vu(cle) && m.etat !== "echec";
+    p.texte.textContent = { neuf: "En attente", cherche: m.avance != null ? m.detail : "Recherche…", agit: "Nettoyage…", echec: "La recherche a échoué. Relancez-la dans son détail.", rien: `${m.titre}.`, arrete: `${m.titre}.`,
+      trouve: m.choix ? `${octets(m.total)} trouvés. ${p.sort}` : `${octets(m.total)} trouvés, rien de coché : ouvrez le détail pour choisir.` }[m.etat];
+  }
+  const choix = somme(cles.map(retenu)), total = somme(cles.map((c) => (vu(c) ? MODES[c].total : 0))), d = MODES.doublons;
+  const base = { choix, total, avance: null, relire: null, bloque: true };
+  Object.assign(MODES.tout, base, en("agit") ? { titre: "Nettoyage en cours", detail: "Quelques secondes suffisent en général.", bouton: "En cours…" }
+    : en("cherche") ? { titre: "Vérification en cours", detail: "Cela peut prendre quelques minutes si vous avez beaucoup de gros fichiers.", bouton: "Arrêter", bloque: d.etat !== "cherche" || d.bloque, agir: arreterDoublons, avance: d.etat === "cherche" ? d.avance : null }
+      : total ? { titre: `${octets(total)} à récupérer`, detail: "Le plus sûr est coché d'avance. Ouvrez un détail pour choisir vous-même.", bouton: choix ? `Nettoyer ${octets(choix)}` : "Rien de sélectionné", bloque: !choix, agir: nettoyerTout, relire: verifierTout }
+        : { bouton: "Tout vérifier", bloque: false, agir: verifierTout, ...(en("echec", "arrete")
+          ? { titre: "Vérification incomplète", detail: "Une recherche n'est pas allée au bout. Relancez la vérification." }
+          : { titre: "Rien à nettoyer", detail: "Aucun cache, doublon ni reste d'application à retirer." }) });
+  MODES.tout.gouttes = en("cherche") || !total ? [] : cles.map((c) => [c, vu(c) ? MODES[c].total - retenu(c) : 0]).filter(([, reste]) => reste > 0)
+    .map(([c, reste]) => goutte(c, PARTIES[c].nom, reste, total, "non sélectionnés"));
+}
+/** Les restes passent avant les caches : ce qui est aux deux ne doit compter qu'une fois. */
+async function verifierTout() {
+  verifie = enGroupe = true;
+  MODES.tout.boite.replaceChildren(...Object.values(PARTIES).map((p) => p.carte));
+  for (const p of Object.values(PARTIES)) p.case.checked = true;
+  presenter("caches", { etat: "cherche", bouton: "Recherche…", bloque: true, relire: null });
+  const doublons = MODES.doublons.etat === "cherche" ? null : chercherDoublons();
+  await chercherRestes();
+  await chercherCaches();
+  dessinerCorbeille();
+  await doublons;
+  enGroupe = false;
+}
+async function nettoyerTout() {
+  const cles = Object.keys(PARTIES).filter(retenu), caches = retenu("caches"), doublons = retenu("doublons"), jetes = doublons + retenu("restes");
+  const phrases = [caches && `${octets(caches)} de caches seront supprimés définitivement. Les applications les recréeront au besoin.`,
+    jetes && `${octets(jetes)} iront à la corbeille, et pourront en ressortir tant qu'elle n'est pas vidée.`,
+    doublons && "Un exemplaire de chaque fichier en double reste en place. Si un montage ou un projet utilise une des copies jetées, il ne la trouvera plus."];
+  if (!await confirmer(`Nettoyer ${octets(caches + jetes)} ?`, phrases.filter(Boolean).join("\n\n"), "Nettoyer")) return;
+  enGroupe = true;
+  for (const c of cles) presenter(c, { etat: "agit", bloque: true, relire: null });
+  let supprimes = 0, corbeille = 0, echecs = 0;
+  for (const c of cles) {
+    try {
+      const r = await PARTIES[c].vider();
+      if (c === "caches") supprimes = r.octets; else corbeille += r.octets;
+      echecs += r.echecs;
+    } catch (e) { console.error(e); echecs++; }  // la recherche qui suit dira ce qui reste
+  }
+  const faits = [supprimes && `${octets(supprimes)} supprimés`, corbeille && `${octets(corbeille)} à la corbeille`].filter(Boolean).join(", ");
+  dire(`${faits || "Rien n'a été retiré"}.` + (corbeille ? " Videz-la pour récupérer la place." : "")
+    + (echecs ? ` ${pluriel(echecs, "Un élément protégé ou en cours d'utilisation reste", "éléments protégés ou en cours d'utilisation restent")} en place.` : ""));
+  if (cles.includes("doublons")) {
+    try { finDoublons(await api().etat_doublons()); }
+    catch (e) { console.error(e); presenter("doublons", { etat: "echec", bouton: "Rechercher", bloque: false, agir: chercherDoublons }); }
+  }
+  if (cles.includes("restes")) await chercherRestes();
+  if (cles.includes("caches")) await chercherCaches();
+  enGroupe = false;
   dessinerCorbeille();
 }
 

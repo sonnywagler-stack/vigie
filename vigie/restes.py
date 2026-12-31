@@ -264,6 +264,11 @@ class Restes:
 
     # --- Tri --------------------------------------------------------------
 
+    def chemins(self):
+        """Tout ce que propose la dernière recherche."""
+        with self._verrou:
+            return {c for _, lieux, _ in self._table.values() for c in lieux}
+
     def montrer(self, cle):
         element = self._table.get(cle)
         return reveler(max(element[1], key=taille)) if element else False

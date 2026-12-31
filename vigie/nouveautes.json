@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.8",
+    "points": [
+      "Nettoyage a un bouton « Tout vérifier » : caches, doublons et restes d'applications sont cherchés d'un seul coup.",
+      "Vous choisissez ce qui part, puis un seul accord suffit pour tout nettoyer."
+    ]
+  },
+  {
     "version": "1.7",
     "points": [
       "Vigie vous prévient quand une nouvelle version est prête, et montre ce qu'elle change avant de l'installer.",

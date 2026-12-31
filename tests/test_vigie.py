@@ -779,6 +779,15 @@ class RestesDApplications(unittest.TestCase):
         r = self.r.scanner()["categories"]
         return {c["cle"]: {e["identifiant"]: e for e in c["elements"]} for c in r}
 
+    def test_un_reste_ne_compte_pas_aussi_comme_cache(self):
+        self.laisser("Caches/com.spotify.client/x", "Caches/autre/x",
+                     "Preferences/com.spotify.client.plist")
+        self.scanner()
+        e = nettoyage.Entretien(self.maison, os.path.join(self.tmp, "rien"))
+        for sauf, attendu in ((), ["autre", "com.spotify.client"]), (self.r.chemins(), ["autre"]):
+            noms = [x["nom"] for c in e.scanner(sauf)["categories"] for x in c["elements"]]
+            self.assertEqual(sorted(noms), attendu)
+
     def test_trouve_ce_qui_reste(self):
         self.laisser("Preferences/com.spotify.client.plist", taille=2000)
         self.laisser("Caches/com.spotify.client/x", "Caches/com.spotify.client.helper/x",

@@ -50,7 +50,8 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
   que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
-- **Nettoyage** : rien ne part sans confirmation.
+- **Nettoyage** : **Tout vérifier** lance les trois recherches d'un coup, puis un seul
+  accord nettoie ce qui est coché. Rien ne part sans confirmation.
   - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
     et vos documents ne sont jamais proposés.
   - **Doublons** : fichiers de plus de 1 Mo au contenu strictement identique, comparé

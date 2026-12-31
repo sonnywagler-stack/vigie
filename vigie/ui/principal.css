@@ -151,6 +151,8 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .elements small { display: block; font-size: 12px; color: var(--encre2); overflow: hidden; text-overflow: ellipsis; }
 .voir { padding: 5px 12px; font-size: 12px; }
 .doublon { transition: background .15s; }
+.carte h2 { transition: color .15s; }
+.carte.vise h2 { color: var(--net); }
 .doublon h2, .doublon .elements span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doublon .elements { padding-left: 8px; margin-top: 6px; }
 .doublon .elements b { font-size: 12px; color: var(--encre2); }
@@ -187,6 +189,7 @@ dialog[open] { animation: arrive-d .45s var(--souple); }
 @keyframes arrive-d { from { opacity: 0; transform: scale(.9); } }
 dialog::backdrop { background: rgb(12 8 42 / .6); }
 dialog h2 { font-size: 19px; font-weight: 700; margin-bottom: 6px; }
+dialog p { white-space: pre-line; }
 dialog ul { list-style: none; padding: 0; }
 dialog ul:empty { display: none; }
 #nouveautes section { margin-top: 16px; max-height: 45vh; overflow-y: auto; }

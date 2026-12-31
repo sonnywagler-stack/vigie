@@ -106,8 +106,9 @@ class Pont:
     def machine(self):
         return self._v.collecteur.machine()
 
-    def scanner(self):
-        return self._v.entretien.scanner()
+    def scanner(self, sans_restes=False):
+        """`sans_restes` : ne pas compter deux fois les caches des applications disparues."""
+        return self._v.entretien.scanner(self._v.restes.chemins() if sans_restes else ())
 
     def nettoyer(self, identifiants):
         return self._v.entretien.nettoyer([str(i) for i in identifiants])

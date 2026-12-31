@@ -90,10 +90,11 @@
   <section class="page" id="nettoyage" role="tabpanel" aria-labelledby="t-nettoyage" hidden>
     <div class="titre"><div><h2 class="grand" id="net-titre"></h2><p id="net-detail"></p></div><button class="principal" id="scanner"></button></div>
     <div class="filtres">
-      <div class="choix" id="net-mode" role="group" aria-label="Que chercher"><button data-mode="caches">Caches</button><button data-mode="doublons">Doublons</button><button data-mode="restes">Restes</button></div>
+      <div class="choix" id="net-mode" role="group" aria-label="Que chercher"><button data-mode="tout">Tout</button><button data-mode="caches">Caches</button><button data-mode="doublons">Doublons</button><button data-mode="restes">Restes</button></div>
       <button class="discret" id="net-relire" hidden>Actualiser</button>
     </div>
-    <div id="categories"></div>
+    <div id="tout"></div>
+    <div id="categories" hidden></div>
     <div id="doublons" hidden></div>
     <div id="restes" hidden></div>
     <div id="corbeille"></div>
