@@ -81,15 +81,22 @@
     <div class="titre"><div><h2 class="grand" id="ap-titre">Applications</h2><p id="ap-detail">Lecture en cours…</p></div><button class="discret" id="ap-relire">Actualiser</button></div>
     <div class="filtres">
       <input type="search" id="ap-chercher" placeholder="Chercher une application" aria-label="Chercher une application">
-      <div id="ap-tri" role="group" aria-label="Trier par"><button data-tri="octets" aria-pressed="true">Taille</button><button data-tri="ouverte" aria-pressed="false">Oubliées</button><button data-tri="nom" aria-pressed="false">Nom</button></div>
+      <div class="choix" id="ap-tri" role="group" aria-label="Trier par"><button data-tri="octets" aria-pressed="true">Taille</button><button data-tri="ouverte" aria-pressed="false">Oubliées</button><button data-tri="nom" aria-pressed="false">Nom</button></div>
     </div>
     <ul class="fichiers apps" id="ap-liste"></ul>
     <p id="ap-vide" hidden>Aucune application ne porte ce nom.</p>
   </section>
 
   <section class="page" id="nettoyage" role="tabpanel" aria-labelledby="t-nettoyage" hidden>
-    <div class="titre"><div><h2 class="grand" id="net-titre">Nettoyage</h2><p id="net-detail">Recherche des caches et journaux que macOS et vos applications savent recréer. Vos documents ne sont jamais concernés.</p></div><button class="principal" id="scanner">Rechercher</button></div>
+    <div class="titre"><div><h2 class="grand" id="net-titre"></h2><p id="net-detail"></p></div><button class="principal" id="scanner"></button></div>
+    <div class="filtres">
+      <div class="choix" id="net-mode" role="group" aria-label="Que chercher"><button data-mode="caches">Caches</button><button data-mode="doublons">Doublons</button><button data-mode="restes">Restes</button></div>
+      <button class="discret" id="net-relire" hidden>Actualiser</button>
+    </div>
     <div id="categories"></div>
+    <div id="doublons" hidden></div>
+    <div id="restes" hidden></div>
+    <div id="corbeille"></div>
   </section>
 
   <section class="page" id="machine" role="tabpanel" aria-labelledby="t-machine" hidden>
@@ -110,4 +117,5 @@
 <script src="commun.js"></script>
 <script src="liquide.js"></script>
 <script src="principal.js"></script>
+<script src="nettoyage.js"></script>
 </html>

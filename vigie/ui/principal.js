@@ -668,87 +668,6 @@ async function desinstaller(id) {
   setTimeout(() => dessinerApplications(), 300);
 }
 
-// --- Nettoyage ---------------------------------------------------------------------------
-// Le réservoir contient ce qui est coché ; le reste flotte au-dessus. Cocher un
-// élément le fait tomber dans le liquide, dont le niveau monte d'autant.
-let scan = null;
-$("#scanner").onclick = () => rechercher();
-
-async function rechercher() {
-  const bouton = $("#scanner");
-  bouton.disabled = true;
-  bouton.textContent = "Recherche…";
-  try { scan = await api().scanner(); dessinerScan(); }
-  catch { dire("La recherche a échoué. Relancez-la."); bouton.textContent = "Rechercher"; bouton.disabled = false; bouton.onclick = rechercher; }
-}
-
-const cases = () => [...document.querySelectorAll("#categories .elements input")];
-const cochees = () => cases().filter((c) => c.checked);
-function majSelection() {
-  const somme = (l) => l.reduce((s, c) => s + Number(c.dataset.octets), 0);
-  const toutes = cases(), choix = somme(cochees()), total = somme(toutes), b = $("#scanner");
-  b.disabled = !choix;
-  b.textContent = choix ? `Supprimer ${octets(choix)}` : "Rien de sélectionné";
-  niveau(NET, total ? 92 * choix / total : 0);
-  $("#net-total").textContent = total ? octets(choix) : "0";
-  $("#net-sous").textContent = total ? `sur ${octets(total)} trouvés` : "";
-  eau.definirGouttes(NET, toutes.filter((c) => !c.checked).sort((a, b) => b.dataset.octets - a.dataset.octets).slice(0, 10).map((c) => ({
-    id: c.dataset.id, nom: c.dataset.nom, valeur: octets(Number(c.dataset.octets)), titre: c.dataset.nom, detail: `${octets(Number(c.dataset.octets))}, conservé`, taille: c.dataset.octets / total * .5 })));
-}
-
-function dessinerScan() {
-  const total = scan.categories.reduce((s, c) => s + c.octets, 0);
-  $("#net-titre").textContent = total ? `${octets(total)} à récupérer` : "Rien à nettoyer";
-  $("#net-detail").textContent = scan.ignores.length
-    ? `Applications ouvertes, laissées de côté : ${scan.ignores.join(", ")}. Quittez-les pour les inclure.`
-    : "Vos documents ne sont jamais concernés.";
-  const parties = scan.categories.filter((c) => c.elements.length).map((c) => {
-    const liste = c.elements.map((e) => el("input", { type: "checkbox", checked: c.precoche, "data-id": e.id, "data-octets": e.octets, "data-nom": e.nom }));
-    const tout = el("input", { type: "checkbox", checked: c.precoche, "aria-label": `Tout sélectionner : ${c.titre}` });
-    const maj = () => {
-      const n = liste.filter((x) => x.checked).length;
-      tout.checked = n === liste.length;
-      tout.indeterminate = n > 0 && n < liste.length;
-      majSelection();
-    };
-    tout.onchange = () => { liste.forEach((x) => (x.checked = tout.checked)); maj(); };
-    liste.forEach((x) => (x.onchange = maj));
-    return el("div", { class: "categorie" },
-      el("header", {}, tout, el("div", {}, el("h2", {}, c.titre), el("p", {}, c.detail)), el("b", {}, octets(c.octets))),
-      el("details", {}, el("summary", {}, `Voir le détail (${c.elements.length})`),
-        el("ul", { class: "elements" }, ...c.elements.map((e, i) => lier(el("li", {}, el("label", {}, liste[i], el("span", {}, e.nom), el("b", {}, octets(e.octets)))), `${NET}:${e.id}`)))));
-  });
-  const t = scan.corbeille;
-  const vider = el("button", { class: "discret", disabled: t.vide }, "Vider la corbeille");
-  vider.onclick = async () => {
-    if (!await confirmer("Vider la corbeille ?", "Son contenu sera supprimé définitivement.", "Vider la corbeille")) return;
-    vider.disabled = true;
-    const r = await api().vider_corbeille();
-    dire(r.message);
-    if (r.ok) $("p", vider.parentElement).textContent = "Vide.";
-    else vider.disabled = false;
-  };
-  parties.push(el("div", { class: "categorie" }, el("header", {},
-    el("div", {}, el("h2", {}, "Corbeille"), el("p", {}, t.vide ? "Vide." : t.lisible ? "Fichiers que vous avez déjà jetés." : "macOS ne permet pas d'en lire la taille, mais vous pouvez la vider.")),
-    el("b", {}, t.octets ? octets(t.octets) : ""), vider)));
-  $("#categories").replaceChildren(...parties);
-  $("#scanner").onclick = nettoyer;
-  majSelection();
-  if (!total) { $("#scanner").textContent = "Rechercher à nouveau"; $("#scanner").disabled = false; $("#scanner").onclick = rechercher; }
-}
-
-async function nettoyer() {
-  const choix = cochees(), total = choix.reduce((s, c) => s + Number(c.dataset.octets), 0);
-  if (!await confirmer(`Supprimer ${octets(total)} ?`, "La suppression est définitive. Les applications recréeront ces fichiers au besoin, et leur prochain lancement peut être un peu plus lent.", "Supprimer")) return;
-  $("#scanner").disabled = true;
-  $("#scanner").textContent = "Suppression…";
-  const r = await api().nettoyer(choix.map((c) => c.dataset.id));
-  dire(`${octets(r.libere)} supprimés.` + (r.echecs ? ` ${nombre(r.echecs)} éléments en cours d'utilisation ou protégés ont été conservés.` : ""));
-  niveau(NET, 0);  // le réservoir se vide
-  eau.eclabousser(NET, eau.bacs[NET].l / 2, 2);
-  rechercher();
-}
-
 // --- Fiche ---------------------------------------------------------------------------------
 async function dessinerFiche(m) {
   fiche ??= await api().machine();
@@ -795,6 +714,7 @@ async function lirePreferences() {
   iconeSignalee = true;
   dire("macOS cache l'icône de Vigie, faute de place dans la barre des menus. Retirez une autre icône pour la voir.");
 }
+setTimeout(lirePreferences, 20000);  // le temps de savoir si l'icône est vraiment cachée
 for (const f of [lireVersion, lirePreferences]) { f(); window.addEventListener("pywebviewready", f); }
 window.addEventListener("focus", lirePreferences);
 

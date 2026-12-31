@@ -44,8 +44,18 @@ fusionner sur la branche par défaut.
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
   que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
-- **Nettoyage** : caches, vieux journaux et corbeille. Rien n'est supprimé sans
-  confirmation, et vos documents ne sont jamais proposés.
+- **Nettoyage** : rien ne part sans confirmation.
+  - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
+    et vos documents ne sont jamais proposés.
+  - **Doublons** : fichiers de plus de 1 Mo au contenu strictement identique, comparé
+    en entier. Les copies choisies vont à la corbeille et un exemplaire reste toujours
+    en place. Les projets de code, les photothèques et les dossiers que gère une
+    application (Musique, CapCut, Adobe) sont laissés de côté, comme les copies qui
+    ne prennent pas de place (le Finder duplique sans recopier).
+  - **Restes** : ce que des applications supprimées ont laissé dans `~/Library`. Un
+    fichier n'est proposé que si macOS ne connaît plus son application et si rien du
+    même éditeur n'est installé. Tout va à la corbeille, et les données ne sont jamais
+    cochées d'avance.
 - **Ce Mac** : modèle, puce, santé de la batterie, version de macOS.
 
 ## Le widget

@@ -99,7 +99,7 @@ class Applications:
         return trouvees
 
     @staticmethod
-    def _fiche(chemin):
+    def fiche(chemin):
         """(identifiant, version) lus dans l'application, ou None."""
         try:
             with open(os.path.join(chemin, "Contents", "Info.plist"), "rb") as f:
@@ -121,7 +121,7 @@ class Applications:
         try:
             apps = []
             for chemin in self._trouver():
-                ident, version = self._fiche(chemin)
+                ident, version = self.fiche(chemin)
                 if ident != VIGIE:
                     apps.append({"chemin": chemin, "identifiant": ident, "version": version,
                                  "nom": _nom_affiche(chemin), "octets": None, "ouverte": None})
@@ -196,7 +196,7 @@ class Applications:
         chemin = app and app["chemin"]
         # L'application a pu être remplacée ou déplacée depuis la liste.
         if (not app or not os.path.isdir(chemin) or os.path.islink(chemin)
-                or self._fiche(chemin)[0] != app["identifiant"]):
+                or self.fiche(chemin)[0] != app["identifiant"]):
             return {"ok": False, "message": "Cette application n'est plus à cet endroit. "
                     "Actualisez la liste."}
         if chemin in applications_en_cours():

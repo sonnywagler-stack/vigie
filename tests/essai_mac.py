@@ -339,6 +339,88 @@ def bilan_semaine(js, bouton):
     verifier("la bulle ouvre le bilan", attendre(lambda: js("vue") == "bilan", 8))
 
 
+def cocher_et_jeter(js, mode):
+    """Lance une recherche de l'onglet Nettoyage et attend son résultat."""
+    texte = lambda s: js("document.querySelector(%s).textContent" % json.dumps(s))  # noqa: E731
+    js("document.querySelector('#t-nettoyage').click();"
+       "document.querySelector('[data-mode=%s]').click();"
+       "document.querySelector('#scanner').click()" % mode)
+    debut = time.time()
+    verifier("recherche finie : " + mode, attendre(
+        lambda: not js("document.querySelector('#net-relire').hidden")
+        or "nouveau" in texte("#scanner"), 240))
+    print("en %.1f s :" % (time.time() - debut), texte("#net-titre"), "/", texte("#net-detail"),
+          "/", texte("#scanner"))
+
+    def jeter(nom):
+        js("document.querySelector('#scanner').click()")
+        verifier("confirmation " + mode, attendre(
+            lambda: js("document.querySelector('#confirmer').open"), 8))
+        time.sleep(0.6)
+        capture(nom)
+        js("document.querySelector('#confirmer .principal').click()")
+    return jeter
+
+
+def doublons_et_restes(js):
+    maison = os.path.expanduser("~")
+    films = os.path.join(maison, "Movies", "Essai Vigie")
+    original, copie, clone, ailleurs = (os.path.join(films, n) for n in (
+        "plan.mov", "plan copie.mov", "clone.mov", "montage.mov"))
+    os.makedirs(films)
+    contenu = os.urandom(300 * 10 ** 6)
+    for chemin in (original, copie, ailleurs):
+        with open(chemin, "wb") as f:
+            f.write(contenu)
+        time.sleep(0.05)
+    subprocess.run(["cp", "-c", original, clone], check=True)
+    jeter = cocher_et_jeter(js, "doublons")
+    e = v.doublons.etat()
+    print("doublons :", [(g["nom"], g["octets"] // 10 ** 6, [
+        (c["lieu"], c["nom"], c["coche"], c["fixe"]) for c in g["copies"]]) for g in e["groupes"]][:12],
+        e["partages"], "partagés,", e["illisibles"], "illisibles,", e["autres"], "autres")
+    verifier("un dossier à nous", len([g for g in e["groupes"] if g["nom"] == "plan.mov"]), 1)
+    # Ne toucher qu'aux fichiers de l'essai.
+    js("document.querySelectorAll('.doublon').forEach(d => { if (!d.innerText.includes('Essai Vigie'))"
+       " d.querySelectorAll('input').forEach(x => { if (x.checked) x.click(); }); })")
+    time.sleep(1)
+    jeter("18-doublons")
+    verifier("copie partie", attendre(lambda: not os.path.exists(copie), 15))
+    verifier("les autres restent", all(map(os.path.exists, (original, clone, ailleurs))))
+    time.sleep(1.5)
+    print("message :", js("document.querySelector('#message').textContent"))
+    capture("19-doublons-apres")
+    shutil.rmtree(films)
+
+    ident, vieux = "com.essaivigie.Disparue", time.time() - 90 * 86400
+    lieux = [os.path.join(maison, "Library", *c.split("/")) for c in (
+        "Caches/" + ident, "Application Support/Disparue")]
+    for lieu in lieux:
+        os.makedirs(lieu)
+        with open(os.path.join(lieu, "x"), "wb") as f:
+            f.write(contenu[:5 * 10 ** 6])
+        os.utime(lieu, (vieux, vieux))
+    reglages = os.path.join(maison, "Library", "Preferences", ident + ".plist")
+    with open(reglages, "wb") as f:
+        plistlib.dump({"essai": True}, f)
+    os.utime(reglages, (vieux, vieux))
+    jeter = cocher_et_jeter(js, "restes")
+    # Tout ce que Vigie proposerait sur ce Mac, pour y chercher des erreurs.
+    print("restes :", js("JSON.stringify([...document.querySelectorAll('#restes .elements li')].map("
+                         "l => [l.querySelector('small').title, l.querySelector('b').textContent]))"))
+    trouves = js("[...document.querySelectorAll('#restes input[data-nom=Disparue]')].map(x => x.checked).join()")
+    verifier("cache coché, données non", trouves, "true,false")
+    js("document.querySelectorAll('#restes .elements input').forEach("
+       "x => { if (x.checked !== (x.dataset.nom === 'Disparue')) x.click(); })")
+    time.sleep(1)
+    jeter("20-restes")
+    verifier("restes partis", attendre(
+        lambda: not any(map(os.path.exists, lieux + [reglages])), 15))
+    time.sleep(1.5)
+    print("message :", js("document.querySelector('#message').textContent"))
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -505,6 +587,7 @@ def essai():
     nouveautes(bouton, w)
     batterie_simulee(bouton, w)
     desinstallation(js)
+    doublons_et_restes(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

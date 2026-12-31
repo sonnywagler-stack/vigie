@@ -13,9 +13,11 @@ import webview
 from vigie import VERSION
 from vigie.applications import Applications
 from vigie.bilan import Bilan
+from vigie.doublons import Doublons
 from vigie.maj import MiseAJour
 from vigie.mesures import VOLUME, Collecteur, Journal
 from vigie.nettoyage import Entretien, relever_en_arriere_plan
+from vigie.restes import Restes
 
 MAC = sys.platform == "darwin"
 ICI = os.path.dirname(os.path.abspath(__file__))
@@ -24,7 +26,7 @@ DONNEES = os.path.expanduser(
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
 # Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Nouveau : l'onglet Bilan, avec ce qui a grossi et ce qui a tourné en 7 jours."
+NOUVEAU = "Nouveau dans Nettoyage : les fichiers en double et les restes d'applications."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
 ONGLETS = ("bilan", "stockage", "applications", "nettoyage")
 CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
@@ -109,8 +111,33 @@ class Pont:
     def nettoyer(self, identifiants):
         return self._v.entretien.nettoyer([str(i) for i in identifiants])
 
+    def corbeille(self):
+        return self._v.entretien.corbeille()
+
     def vider_corbeille(self):
         return self._v.entretien.vider_corbeille()
+
+    def chercher_doublons(self):
+        self._v.doublons.chercher()
+
+    def arreter_doublons(self):
+        self._v.doublons.arreter()
+
+    def etat_doublons(self):
+        return self._v.doublons.etat()
+
+    def jeter_doublons(self, identifiants):
+        return self._v.doublons.jeter([str(i) for i in identifiants])
+
+    def chercher_restes(self):
+        return self._v.restes.scanner()
+
+    def jeter_restes(self, identifiants):
+        return self._v.restes.jeter([str(i) for i in identifiants])
+
+    def montrer_element(self, ident):
+        """Montre une copie ou un reste dans le Finder."""
+        return self._v.doublons.montrer(str(ident)) or self._v.restes.montrer(str(ident))
 
     def analyser(self):
         m = self._v.collecteur.instantane()
@@ -204,6 +231,8 @@ class Vigie:
         self.entretien = Entretien()
         self.entretien.a_la_fin = self._analyse_finie
         self.applications = Applications()
+        self.doublons = Doublons()
+        self.restes = Restes()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:

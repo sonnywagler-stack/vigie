@@ -130,14 +130,20 @@ def finder(*lignes, argument=None):
     return "Annulé." if "-128" in erreur else "Le Finder a refusé."
 
 
+def mettre_a_la_corbeille(chemin):
+    """Vrai si l'élément est parti à la corbeille. Ne demande jamais rien à l'écran."""
+    if not MAC:
+        return False
+    from Foundation import NSFileManager, NSURL
+    return bool(NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
+        NSURL.fileURLWithPath_(chemin), None, None)[0])
+
+
 def jeter(chemin):
     """Met un élément à la corbeille. Renvoie None si c'est fait, sinon l'explication."""
     if not MAC:
         return "Disponible uniquement sur macOS."
-    from Foundation import NSFileManager, NSURL
-    ok, _, _ = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(
-        NSURL.fileURLWithPath_(chemin), None, None)
-    if ok:
+    if mettre_a_la_corbeille(chemin):
         return None
     # Une app de l'App Store demande un mot de passe, que seul le Finder sait réclamer.
     return finder("on run argv",
@@ -231,10 +237,9 @@ class Entretien:
                 "Seront retéléchargés ou recompilés à la prochaine utilisation.",
                 [d for d in dev if os.path.isdir(d[1])], precoche=False)
 
-        corbeille = self._corbeille()
         with self._verrou:
             self._cibles = cibles
-        return {"categories": categories, "corbeille": corbeille, "ignores": sorted(laisses)}
+        return {"categories": categories, "ignores": sorted(laisses)}
 
     @staticmethod
     def _enfants(dossier):
@@ -243,7 +248,7 @@ class Entretien:
         except OSError:
             return []
 
-    def _corbeille(self):
+    def corbeille(self):
         chemin = self._dans(".Trash")
         try:
             vide = not [n for n in os.listdir(chemin) if n != ".DS_Store"]

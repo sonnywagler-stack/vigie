@@ -15,7 +15,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vigie import VERSION, applications, bilan, maj, mesures, nettoyage  # noqa: E402
+from vigie import (VERSION, applications, bilan, doublons, maj, mesures, nettoyage,  # noqa: E402
+                   restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -594,6 +595,262 @@ class Desinstallation(unittest.TestCase):
         self.app("Figma.app", "com.autre.App")  # remplacée depuis la liste
         self.assertIn("Actualisez", self.a.desinstaller(ident, True, True)["message"])
         self.assertEqual(self.jetes, [])
+
+
+class FichiersEnDouble(unittest.TestCase):
+    def setUp(self):
+        self.maison = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.maison)
+        self.jetes = []
+        self.d = doublons.Doublons(self.maison, self.corbeille)
+        self.contenu = os.urandom(1200000)
+
+    def corbeille(self, chemin):
+        os.unlink(chemin)
+        self.jetes.append(os.path.relpath(chemin, self.maison))
+        return True
+
+    def poser(self, *noms, contenu=None, age_jours=0):
+        for nom in noms:
+            octets(os.path.join(self.maison, nom), 0)
+            with open(os.path.join(self.maison, nom), "wb") as f:
+                f.write(contenu or self.contenu)
+
+    def chercher(self):
+        self.d.chercher()
+        while self.d.etat()["etat"] == "en_cours":
+            time.sleep(0.01)
+        e = self.d.etat()
+        self.assertEqual(e["etat"], "fini", e)
+        ids = {c["lieu"][2:] + "/" + c["nom"]: c["id"] for g in e["groupes"] for c in g["copies"]}
+        return e, ids
+
+    def test_contenu_entier_compare(self):
+        """Même taille, même début, même milieu et même fin ne suffisent pas."""
+        presque = bytearray(self.contenu)
+        presque[200000] ^= 1
+        self.poser("Movies/a.mov", "Documents/b.mov")
+        self.poser("Movies/presque.mov", contenu=bytes(presque))
+        self.poser("Movies/petit", "Documents/petit", contenu=b"x" * 5000)
+        e, ids = self.chercher()
+        self.assertEqual(set(ids), {"Movies/a.mov", "Documents/b.mov"})
+        self.assertEqual(len(e["groupes"]), 1)
+
+    def test_lieux_laisses_de_cote(self):
+        self.poser("Movies/original.mov")
+        self.poser("Library/Caches/a", "Applications/A.app/b", ".cache/c",
+                   "Projets/site/.git/d", "Projets/site/images/e", "Projets/x/node_modules/f",
+                   "Pictures/P.photoslibrary/g", "Movies/CapCut/h", "miniconda3/lib/i",
+                   "miniconda3/conda-meta/j", "Music/Music/Media.localized/k", "outils/l.dylib")
+        os.symlink(os.path.join(self.maison, "Movies/original.mov"),
+                   os.path.join(self.maison, "raccourci.mov"))
+        os.link(os.path.join(self.maison, "Movies/original.mov"),
+                os.path.join(self.maison, "Movies/lien.mov"))
+        os.makedirs(os.path.join(self.maison, ".git"))  # réglages versionnés : on cherche quand même
+        self.assertEqual(self.chercher()[0]["groupes"], [])
+        self.poser("Projets/copie.mov")
+        self.assertEqual(len(self.chercher()[0]["groupes"]), 1)
+
+    def test_garde_et_coche_d_avance(self):
+        self.poser("Downloads/film.mov")  # le plus ancien, mais de passage
+        self.poser("Movies/film copie.mov")
+        time.sleep(0.02)
+        self.poser("Movies/film.mov", "Documents/projet/plan.mov")
+        copies = self.chercher()[0]["groupes"][0]["copies"]
+        self.assertEqual(copies[-1]["lieu"], "~/Downloads")
+        self.assertIn(copies[0]["nom"], ("film.mov", "plan.mov"))
+        coches = {c["lieu"] + "/" + c["nom"]: c["coche"] for c in copies}
+        self.assertFalse(coches["~/Documents/projet/plan.mov"])
+        self.assertTrue(coches["~/Downloads/film.mov"])
+
+    def test_noms_de_copies(self):
+        for nom, attendu in (("a copie", 1), ("a copie 2", 1), ("a (1)", 1), ("a 2", 1),
+                             ("a copy", 1), ("photocopie", 0), ("IMG_2", 0), ("a", 0)):
+            self.assertEqual(bool(doublons.COPIE.search(nom)), bool(attendu), nom)
+
+    def test_ne_jette_jamais_le_dernier(self):
+        self.poser("Movies/a.mov", "Movies/b.mov", "Movies/c.mov")
+        _, ids = self.chercher()
+        r = self.d.jeter(ids.values())
+        self.assertEqual((r["nombre"], r["echecs"], self.jetes), (0, 3, []))
+        r = self.d.jeter([ids["Movies/a.mov"], "/etc/passwd", "d0"])
+        self.assertEqual((r["nombre"], r["echecs"], self.jetes), (1, 0, ["Movies/a.mov"]))
+        self.assertEqual(len(self.d.etat()["groupes"][0]["copies"]), 2)
+        # Le numéro jeté ne désigne plus rien, et la liste s'arrête à un seul exemplaire.
+        self.assertEqual(self.d.jeter([ids["Movies/a.mov"]])["nombre"], 0)
+        self.assertEqual(self.d.jeter([ids["Movies/b.mov"]])["nombre"], 1)
+        self.assertEqual(self.d.etat()["groupes"], [])
+        self.assertEqual(self.d.jeter([ids["Movies/c.mov"]])["nombre"], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.maison, "Movies/c.mov")))
+
+    def test_fichier_change_depuis_la_recherche(self):
+        self.poser("Movies/a.mov", "Movies/b.mov")
+        _, ids = self.chercher()
+        time.sleep(0.02)
+        self.poser("Movies/a.mov", contenu=os.urandom(1200000))
+        # « a » n'est plus une copie de « b » : ni l'un ni l'autre ne part.
+        self.assertEqual(self.d.jeter([ids["Movies/b.mov"]])["echecs"], 1)
+        self.assertEqual(self.d.jeter([ids["Movies/a.mov"]])["echecs"], 1)
+        self.assertEqual(self.jetes, [])
+
+    def test_copies_qui_partagent_leur_place(self):
+        self.poser("Movies/a.mov", "Movies/a copie.mov", "Documents/a.mov")
+        numeros = {"a.mov": 7, "a copie.mov": 7}
+        with mock.patch.object(doublons, "flux", lambda c: 9 if "Documents" in c
+                               else numeros[os.path.basename(c)]):
+            e, ids = self.chercher()
+            copies = e["groupes"][0]["copies"]
+            self.assertEqual([(c["nom"], c["lieu"], c["fixe"]) for c in copies],
+                             [("a.mov", "~/Movies", True), ("a.mov", "~/Documents", False)])
+            self.assertEqual(e["partages"], 1)
+            self.assertEqual(self.d.jeter([ids["Movies/a.mov"]])["nombre"], 0)
+            self.assertEqual(self.d.jeter([ids["Documents/a.mov"]])["nombre"], 1)
+            e, _ = self.chercher()
+            self.assertEqual((e["groupes"], e["partages"]), ([], 1))
+
+    @unittest.skipUnless(sys.platform == "darwin", "clones APFS")
+    def test_vrais_clones(self):
+        self.poser("Movies/a.mov", "Movies/b.mov")
+        a, b, clone = (os.path.join(self.maison, "Movies", n) for n in ("a.mov", "b.mov", "c.mov"))
+        subprocess.run(["cp", "-c", a, clone], check=True)
+        self.assertEqual(doublons.flux(a), doublons.flux(clone))
+        self.assertNotEqual(doublons.flux(a), doublons.flux(b))
+        self.assertIsNone(doublons.flux(a + "absent"))
+        e, _ = self.chercher()
+        self.assertEqual((e["partages"], len(e["groupes"][0]["copies"])), (1, 2))
+
+    def test_arret(self):
+        self.poser("Movies/a.mov", "Movies/b.mov")
+        depart, suite = threading.Event(), threading.Event()
+
+        def lent(chemin, taille):
+            depart.set()
+            suite.wait(5)
+            return b""
+        with mock.patch.object(self.d, "_apercu", lent):
+            self.d.chercher()
+            depart.wait(5)
+            self.d.arreter()
+            suite.set()
+            while self.d.etat()["etat"] == "en_cours":
+                time.sleep(0.01)
+        self.assertEqual(self.d.etat()["etat"], "arrete")
+        self.assertEqual(len(self.chercher()[0]["groupes"]), 1)
+
+
+class RestesDApplications(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.maison, self.racine = os.path.join(self.tmp, "moi"), os.path.join(self.tmp, "disque")
+        self.jetes = []
+        self.r = restes.Restes(self.maison, self.racine, self.corbeille)
+        # Le Mac qui lance ces tests ne doit pas s'en mêler.
+        for nom, valeur in (("commande", lambda *a, **k: b""),
+                            ("applications_en_cours", lambda: set())):
+            m = mock.patch.object(restes, nom, valeur)
+            m.start()
+            self.addCleanup(m.stop)
+        m = mock.patch.object(self.r, "_connue_de_macos", lambda i: i in self.connues)
+        self.connues = set()
+        m.start()
+        self.addCleanup(m.stop)
+
+    def corbeille(self, chemin):
+        os.rename(chemin, os.path.join(self.tmp, "jete%d" % len(self.jetes)))
+        self.jetes.append(os.path.relpath(chemin, os.path.join(self.maison, "Library")))
+        return True
+
+    def installer(self, nom, ident, racine=None):
+        dossier = os.path.join(racine or os.path.join(self.racine, "Applications"), nom, "Contents")
+        os.makedirs(dossier)
+        with open(os.path.join(dossier, "Info.plist"), "wb") as f:
+            plistlib.dump({"CFBundleIdentifier": ident}, f)
+
+    def laisser(self, *chemins, taille=200000, age_jours=90):
+        for c in chemins:
+            chemin = os.path.join(self.maison, "Library", c)
+            octets(chemin, taille, age_jours)
+            date = time.time() - age_jours * 86400
+            if os.path.dirname(c).count("/"):
+                os.utime(os.path.dirname(chemin), (date, date))
+
+    def scanner(self):
+        r = self.r.scanner()["categories"]
+        return {c["cle"]: {e["identifiant"]: e for e in c["elements"]} for c in r}
+
+    def test_trouve_ce_qui_reste(self):
+        self.laisser("Preferences/com.spotify.client.plist", taille=2000)
+        self.laisser("Caches/com.spotify.client/x", "Caches/com.spotify.client.helper/x",
+                     "Application Support/Spotify/y", "Logs/autre/z")
+        s = self.scanner()
+        traces, donnees = s["traces"]["com.spotify.client"], s["donnees"]["com.spotify.client"]
+        self.assertEqual(traces["lieux"], [
+            "~/Library/Caches/com.spotify.client", "~/Library/Caches/com.spotify.client.helper",
+            "~/Library/Preferences/com.spotify.client.plist"])
+        self.assertEqual((donnees["nom"], donnees["lieux"]),
+                         ("Spotify", ["~/Library/Application Support/Spotify"]))
+        self.assertTrue(traces["coche"])
+        r = self.r.jeter([traces["id"], "/etc", "r0"])
+        self.assertEqual((r["nombre"], r["echecs"], len(self.jetes)), (1, 0, 3))
+        self.assertTrue(os.path.exists(os.path.join(
+            self.maison, "Library/Application Support/Spotify/y")))
+        self.assertEqual(self.r.jeter([traces["id"]])["nombre"], 0)
+
+    def test_laisse_ce_qui_peut_encore_servir(self):
+        self.installer("Autre.app", "com.editeur.autre")
+        self.installer("Rangé/Joueur.app", "tv.joueur.mac")
+        self.installer("Synthe.component", "com.synthe.module",
+                       os.path.join(self.racine, "Library/Audio/Plug-Ins/Components"))
+        self.installer("Hote.app", "com.hote.app")
+        self.installer("Aide.app", "org.aide.interne", os.path.join(
+            self.racine, "Applications/Hote.app/Contents/Library/LoginItems"))
+        octets(os.path.join(self.racine, "Library/PrivilegedHelperTools/com.outil.pilote"), 10)
+        self.connues = {"com.ailleurs.app"}
+        self.laisser(*("Application Support/%s/x" % i for i in (
+            "com.apple.sharedfilelist", "com.editeur.disparue", "tv.joueur.mac", "com.synthe.prefs",
+            "org.aide.interne", "com.outil.reglages", "com.ailleurs.app", "org.cups.PrintingPrefs",
+            "fr.vigie.app", "draw.io", "Mes projets", "4AB.com.equipe.app", "sans-point")))
+        self.assertEqual(self.scanner(), {"traces": {}, "donnees": {}})
+
+    def test_nom_partage_avec_une_application_presente(self):
+        self.installer("Notion.app", "notion.id")
+        self.laisser("Preferences/com.tiers.Notion.plist", "Application Support/Notion/x")
+        s = self.scanner()
+        self.assertEqual(s["donnees"], {})
+        self.assertEqual(s["traces"]["com.tiers.Notion"]["lieux"],
+                         ["~/Library/Preferences/com.tiers.Notion.plist"])
+
+    def test_petits_et_recents(self):
+        self.laisser("Preferences/com.petit.app.plist", taille=3000)
+        self.laisser("Caches/com.recent.app/x", "Preferences/com.recent.app.plist", age_jours=2)
+        s = self.scanner()
+        self.assertEqual(set(s["traces"]), {"com.recent.app"})
+        self.assertFalse(s["traces"]["com.recent.app"]["coche"])
+
+    def test_lancement_dont_le_programme_a_disparu(self):
+        agents = os.path.join(self.maison, "Library/LaunchAgents")
+        os.makedirs(agents)
+        for ident, programme in (("com.parti.agent", "/Applications/Parti.app/x"),
+                                 ("com.present.agent", sys.executable), ("com.vague.agent", "sh")):
+            with open(os.path.join(agents, ident + ".plist"), "wb") as f:
+                plistlib.dump({"Label": ident, "ProgramArguments": [programme, "-x"]}, f)
+        self.assertEqual(set(self.scanner()["traces"]), {"com.parti.agent"})
+
+    def test_reinstallee_entre_temps(self):
+        self.laisser("Caches/com.spotify.client/x", "HTTPStorages/com.spotify.client/x")
+        ident = self.scanner()["traces"]["com.spotify.client"]["id"]
+        self.installer("Spotify.app", "com.spotify.client")
+        self.assertEqual(self.r.jeter([ident]), {"octets": 0, "nombre": 0, "echecs": 1})
+        self.assertEqual(self.jetes, [])
+
+    def test_lien_symbolique(self):
+        self.laisser("Preferences/com.spotify.client.plist")
+        octets(os.path.join(self.maison, "Documents/a"), 300000)
+        os.makedirs(os.path.join(self.maison, "Library/Application Support"))
+        os.symlink(os.path.join(self.maison, "Documents"),
+                   os.path.join(self.maison, "Library/Application Support/Spotify"))
+        self.assertEqual(self.scanner()["donnees"], {})
 
 
 class MiseAJour(unittest.TestCase):

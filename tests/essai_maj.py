@@ -31,7 +31,7 @@ def cliquer(v):
     v.principale.evaluate_js("document.querySelector('#maj').click()")
     while True:
         texte = v.principale.evaluate_js("document.querySelector('#message').textContent")
-        if texte:
+        if texte and "icône" not in texte:  # l'avis d'icône cachée peut passer avant
             open("%(message)s", "w").write(texte)
             return
         time.sleep(0.3)

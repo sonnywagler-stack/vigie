@@ -504,6 +504,7 @@ class BarreMenus(AppKit.NSObject):
         self.bulle = Bulle(lambda cle: _vigie.ouvrir_ailleurs(cle) if cle == "bilan"
                            else self.deplier(cle))
         self._lundi_apres = 0
+        self._cachee, self.vue = 0, None
         self.appliquer("raccourci")
         if _vigie.prefs["epingle"]:
             self.panneau.epingler(True)
@@ -570,7 +571,11 @@ class BarreMenus(AppKit.NSObject):
             self.dessiner()
         self.icone.remplir([(m["niveaux"][c] or 0) / 100 for c in self.icone.cles],
                            [m["alertes"][c] for c in self.icone.cles])
-        self.vue = self.visible()
+        # Sur un Mac chargé, macOS met parfois quelques secondes à poser l'icône :
+        # elle ne compte comme cachée qu'après dix mesures de suite.
+        vue = self.visible()
+        self._cachee = self._cachee + 1 if vue is False else 0
+        self.vue = None if 0 < self._cachee < 10 else vue
         bouton = self.element.button()
         lu = "Processeur %d %%, mémoire %d %%, stockage %d %%" % (cpu, ram, disque)
         bouton.setToolTip_(lu)

@@ -2,6 +2,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const nf = (d) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: d });
 const nombre = (v, d = 0) => nf(d).format(v);
+const pluriel = (n, un, plusieurs) => (n > 1 ? `${nombre(n)} ${plusieurs}` : un);
 const pct = (v) => `${nombre(v)}\u202f%`;
 
 // Le stockage se compte en milliers (comme le Finder), la mémoire en 1024.
