@@ -50,7 +50,7 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
   que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
-- **Nettoyage** : **Tout vérifier** lance les trois recherches d'un coup, puis un seul
+- **Nettoyage** : **Tout vérifier** lance les quatre recherches d'un coup, puis un seul
   accord nettoie ce qui est coché. Rien ne part sans confirmation.
   - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
     et vos documents ne sont jamais proposés.
@@ -63,6 +63,11 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
     fichier n'est proposé que si macOS ne connaît plus son application et si rien du
     même éditeur n'est installé. Tout va à la corbeille, et les données ne sont jamais
     cochées d'avance.
+  - **Oubliés** : fichiers de plus de 50 Mo, et de plus de 1 Mo dans Téléchargements, sans
+    trace d'utilisation depuis 3 mois, 6 mois ou un an. Une seule trace récente (création,
+    modification, ouverture, déplacement) suffit à écarter un fichier. Un logiciel de
+    montage peut lire un fichier sans en laisser : ceux dont le dossier sert encore sont
+    à part, et rien n'est coché d'avance, sauf les installateurs venus d'Internet.
 - **Ce Mac** : modèle, puce, santé de la batterie, version de macOS.
 
 ## Le widget

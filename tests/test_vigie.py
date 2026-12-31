@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vigie import (VERSION, applications, bilan, doublons, maj, mesures, nettoyage,  # noqa: E402
-                   restes)
+                   oublies, restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -736,6 +736,136 @@ class FichiersEnDouble(unittest.TestCase):
                 time.sleep(0.01)
         self.assertEqual(self.d.etat()["etat"], "arrete")
         self.assertEqual(len(self.chercher()[0]["groupes"]), 1)
+
+
+class FichiersOublies(unittest.TestCase):
+    JOUR = 86400
+
+    def setUp(self):
+        self.maison = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.maison)
+        self.jetes = []
+        # Les fichiers sont créés maintenant : c'est l'horloge de Vigie qui avance de 400 jours.
+        self.o = oublies.Oublies(self.maison, self.corbeille,
+                                 lambda: time.time() + 400 * self.JOUR)
+        for nom, valeur in (("MINI", 50000), ("MINI_TELECHARGE", 10000),
+                            ("venu_d_internet", lambda c: "web" in c)):
+            m = mock.patch.object(oublies, nom, valeur)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def corbeille(self, chemin):
+        (shutil.rmtree if os.path.isdir(chemin) else os.unlink)(chemin)
+        self.jetes.append(os.path.relpath(chemin, self.maison))
+        return True
+
+    def poser(self, chemin, taille=100000, il_y_a=None):
+        """`il_y_a` : jours depuis la dernière utilisation, sinon 400."""
+        chemin = os.path.join(self.maison, chemin)
+        octets(chemin, taille)
+        if il_y_a is not None:
+            os.utime(chemin, (time.time() + (400 - il_y_a) * self.JOUR,) * 2)
+        return chemin
+
+    def trouver(self, mois=6, sauf=()):
+        r = self.o.trier(mois, sauf)
+        return {c["cle"]: [e["nom"] for e in c["elements"]] for c in r["categories"]}
+
+    def ident(self, nom):
+        return next(e["id"] for c in self.o.trier(6)["categories"] for e in c["elements"]
+                    if e["nom"] == nom)
+
+    def test_range_par_genre(self):
+        self.poser("Movies/vieux.mov", 200000)
+        self.poser("Movies/petit.mov", 20000)
+        self.poser("Movies/hier.mov", il_y_a=1)
+        self.poser("Downloads/archive.zip", 20000)
+        self.poser("Downloads/web.dmg")
+        self.poser("Downloads/coffre.dmg")
+        for exclu in ("Library/x", ".cache/x", "code/.git/x", "code/rendu.mov",
+                      "Movies/CapCut/x", "Pictures/P.photoslibrary/x"):
+            self.poser(exclu)
+        os.symlink(os.path.join(self.maison, "Movies/vieux.mov"),
+                   os.path.join(self.maison, "Movies/lien.mov"))
+        self.o.chercher()
+        self.assertEqual(self.trouver(), {
+            "installateurs": ["web.dmg"], "telechargements": ["coffre.dmg", "archive.zip"],
+            "fichiers": ["vieux.mov"], "voisins": []})
+        cochees = [c["cle"] for c in self.o.trier(6)["categories"] if c["precoche"]]
+        self.assertEqual(cochees, ["installateurs"])
+
+    def test_periodes(self):
+        for jours in (80, 100, 200, 390):
+            self.poser("Movies/%d.mov" % jours, il_y_a=jours)
+        self.o.chercher()
+        trouves = {m: sorted(self.trouver(m)["fichiers"]) for m in (3, 6, 12, "x")}
+        self.assertEqual(trouves[3], ["100.mov", "200.mov", "390.mov"])
+        self.assertEqual(trouves[6], ["200.mov", "390.mov"])
+        self.assertEqual(trouves[12], ["390.mov"])
+        self.assertEqual(trouves["x"], trouves[6])
+
+    def test_voisins_d_un_projet_en_cours(self):
+        self.poser("Movies/Clip/rushes/cam1/a.mov")
+        self.poser("Movies/Clip/montage.prproj", 100, il_y_a=2)
+        self.poser("Movies/Fini/rushes/b.mov")
+        self.poser("Movies/Fini/montage.prproj", 100)
+        self.poser("Movies/notes.txt", 100, il_y_a=2)  # à la racine de Movies : ne dit rien
+        self.poser("Downloads/lot/c.zip")
+        self.poser("Downloads/lot/plus/bas/d.txt", 100, il_y_a=2)
+        self.o.chercher()
+        s = self.trouver()
+        self.assertEqual((sorted(s["voisins"]), s["fichiers"]), (["a.mov", "c.zip"], ["b.mov"]))
+
+    def test_un_paquet_est_un_seul_document(self):
+        self.poser("Movies/Vieux.fcpbundle/a/x", 80000)
+        self.poser("Movies/Vieux.fcpbundle/b/y", 80000)
+        self.poser("Movies/Actuel.fcpbundle/a/x", 80000)
+        self.poser("Movies/Actuel.fcpbundle/b/z", 100, il_y_a=3)
+        self.o.chercher()
+        self.assertEqual(self.trouver()["fichiers"], ["Vieux.fcpbundle"])
+        ident = self.ident("Vieux.fcpbundle")
+        self.poser("Movies/Vieux.fcpbundle/c", 9000)  # rouvert depuis la recherche
+        self.assertEqual(self.o.jeter([ident])["echecs"], 1)
+        os.unlink(os.path.join(self.maison, "Movies/Vieux.fcpbundle/c"))
+        self.assertEqual(self.o.jeter([ident])["nombre"], 1)
+        self.assertEqual(self.jetes, ["Movies/Vieux.fcpbundle"])
+
+    def test_jeter(self):
+        change = self.poser("Movies/change.mov")
+        for nom in ("a", "b"):
+            self.poser("Movies/%s.mov" % nom)
+        self.o.chercher()
+        idents = [self.ident(n) for n in ("change.mov", "a.mov")]
+        octets(change, 120000)
+        r = self.o.jeter(idents + ["o999999", "../../etc/passwd"])
+        self.assertEqual((r["nombre"], r["echecs"], self.jetes), (1, 1, ["Movies/a.mov"]))
+        self.assertEqual(self.trouver()["fichiers"].count("a.mov"), 0)
+        self.assertEqual(self.o.jeter(idents[1:])["nombre"], 0)
+
+    def test_les_doubles_se_trient_ailleurs(self):
+        a = self.poser("Movies/a.mov")
+        self.poser("Movies/b.mov")
+        self.o.chercher()
+        self.assertEqual(self.trouver(sauf={a})["fichiers"], ["b.mov"])
+        self.assertEqual(self.o.trier(6, {a})["doubles"], 1)
+        os.unlink(a)  # parti avec les doublons : plus rien à proposer
+        self.assertEqual(self.trouver()["fichiers"], ["b.mov"])
+
+    def test_une_precision_absente_n_arrete_rien(self):
+        self.poser("Movies/a.mov")
+        with mock.patch.object(oublies, "MAC", True), mock.patch.dict(
+                sys.modules, {"Foundation": None}), mock.patch("sys.stderr"):
+            self.o.chercher()
+            fiche = [e for c in self.o.trier(6)["categories"] for e in c["elements"]]
+        self.assertEqual([(e["nom"], e["icloud"]) for e in fiche], [("a.mov", False)])
+
+    def test_liste_bornee(self):
+        for i in range(5):
+            self.poser("Movies/%d.mov" % i, 60000 + i * 10000)
+        self.o.chercher()
+        with mock.patch.object(oublies, "LISTE", 2):
+            r = self.o.trier(6)
+            self.assertEqual((self.trouver()["fichiers"], r["autres"]), (["4.mov", "3.mov"], 3))
 
 
 class RestesDApplications(unittest.TestCase):

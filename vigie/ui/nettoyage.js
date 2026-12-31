@@ -1,15 +1,17 @@
-// Onglet Nettoyage : caches, fichiers en double et restes d'applications.
+// Onglet Nettoyage : caches, fichiers en double, restes d'applications et fichiers oubliés.
 // Le réservoir contient ce qui est coché ; le reste flotte au-dessus. Cocher un
 // élément le fait tomber dans le liquide, dont le niveau monte d'autant.
 const MODES = {
   tout: { boite: $("#tout"), titre: "Nettoyage", bouton: "Tout vérifier", agir: verifierTout,
-    detail: "Vigie cherche d'un seul coup les caches, les fichiers en double et les restes d'applications. Rien ne part sans votre accord. macOS peut vous demander l'accès à vos dossiers." },
+    detail: "Vigie cherche d'un seul coup les caches, les fichiers en double, les restes d'applications et les fichiers oubliés. Rien ne part sans votre accord. macOS peut vous demander l'accès à vos dossiers." },
   caches: { boite: $("#categories"), titre: "Caches", bouton: "Rechercher", agir: chercherCaches,
     detail: "Recherche des caches et journaux que macOS et vos applications savent recréer. Vos documents ne sont jamais concernés." },
   doublons: { boite: $("#doublons"), titre: "Fichiers en double", bouton: "Rechercher", agir: chercherDoublons,
     detail: "Vigie compare le contenu des fichiers de plus de 1 Mo de votre dossier personnel, sans rien envoyer hors de ce Mac. Un exemplaire reste toujours en place." },
   restes: { boite: $("#restes"), titre: "Restes d'applications", bouton: "Rechercher", agir: chercherRestes,
     detail: "Recherche de ce que des applications supprimées ont laissé dans votre bibliothèque : caches, réglages, données." },
+  oublies: { boite: $("#oublies"), titre: "Fichiers oubliés", bouton: "Rechercher", agir: chercherOublies,
+    detail: "Recherche des gros fichiers et des vieux téléchargements qui n'ont pas servi depuis des mois. Rien ne part sans votre accord." },
 };
 for (const m of Object.values(MODES)) Object.assign(m, { etat: "neuf", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] });
 let mode = "tout";
@@ -68,17 +70,22 @@ const voir = (id, nom) => el("button", { class: "discret voir", "aria-label": `V
   if (!await api().montrer_element(id)) dire("Cet élément n'est plus à cet endroit.");
 } }, "Voir");
 
-// Caches et restes ont la même forme : des catégories repliées, avec leurs éléments.
-function dessinerCategories(cle, categories, ouvertes) {
-  MODES[cle].boite.replaceChildren(...categories.filter((c) => c.elements.length).map((c) => {
-    const liste = c.elements.map((e) => el("input", { type: "checkbox", checked: c.precoche && e.coche !== false, "data-id": e.id, "data-octets": e.octets, "data-nom": e.nom }));
+const moisDe = (date) => new Date(date * 1000).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+/** La deuxième ligne d'un élément : [texte, ce qu'il montre au survol]. */
+const precision = (e) => (e.identifiant ? [`${e.identifiant}, modifié ${depuis(Date.now() / 1000 - e.date)}`, e.lieux.join("\n")]
+  : e.lieu ? [`Rien depuis ${moisDe(e.date)}, ${e.lieu}`, `${e.lieu}/${e.nom}`] : null);
+
+// Ces trois modes ont la même forme : des catégories repliées, avec leurs éléments.
+function dessinerCategories(cle, categories, ouvertes, avant = [], apres = []) {
+  MODES[cle].boite.replaceChildren(...avant, ...categories.filter((c) => c.elements.length).map((c) => {
+    const liste = c.elements.map((e) => el("input", { type: "checkbox", checked: e.garde ?? (c.precoche && e.coche !== false), "data-id": e.id, "data-octets": e.octets, "data-nom": e.nom }));
     return el("div", { class: "categorie" },
       el("header", {}, maitresse(liste, c.titre, () => compter(cle)), el("div", {}, el("h2", {}, c.titre), el("p", {}, c.detail)), el("b", {}, octets(c.octets))),
       el("details", { open: ouvertes }, el("summary", {}, `Voir le détail (${c.elements.length})`),
         el("ul", { class: "elements" }, ...c.elements.map((e, i) => lier(el("li", {},
-          el("label", {}, liste[i], el("span", {}, e.nom, ...(e.identifiant ? [el("small", { title: e.lieux.join("\n") }, `${e.identifiant}, modifié ${depuis(Date.now() / 1000 - e.date)}`)] : [])), el("b", {}, octets(e.octets))),
-          ...(e.identifiant ? [voir(e.id, e.nom)] : [])), `${NET}:${e.id}`)))));
-  }));
+          el("label", {}, liste[i], el("span", {}, e.nom, ...(precision(e) ? [el("small", { title: precision(e)[1] }, precision(e)[0])] : [])), el("b", {}, octets(e.octets))),
+          ...(precision(e) ? [voir(e.id, e.nom)] : [])), `${NET}:${e.id}`)))));
+  }), ...apres);
   compter(cle);
 }
 function compter(cle) {
@@ -179,6 +186,8 @@ function chercherDoublons() {
   });
 }
 function finDoublons(e) {
+  // Un fichier en double se trie ici, pas parmi les oubliés : les deux exemplaires partiraient.
+  if (["trouve", "rien"].includes(MODES.oublies.etat)) trierOublies();
   if (e.etat === "arrete") {
     rien("doublons", "Recherche arrêtée", "Rien n'a été modifié.", chercherDoublons);
     return presenter("doublons", { etat: "arrete" });
@@ -244,12 +253,64 @@ async function jeterDoublons() {
   dessinerCorbeille();
 }
 
+// --- Fichiers oubliés -------------------------------------------------------------------------
+const PERIODES = { 3: "3 mois", 6: "6 mois", 12: "un an" };
+function chercherOublies() {
+  return rechercher("oublies", async () => dessinerOublies(await api().chercher_oublies()));
+}
+/** Reprend la dernière recherche, en gardant ce que la personne a coché ou décoché. */
+async function trierOublies(mois) {
+  try {
+    const r = await api().trier_oublies(mois), avant = new Map(casesDe("oublies").map((c) => [c.dataset.id, c.checked]));
+    for (const c of r.categories) for (const e of c.elements) e.garde = avant.get(e.id);
+    dessinerOublies(r);
+  } catch (e) { console.error(e); dire("Le tri a échoué. Relancez la recherche."); }
+}
+function dessinerOublies({ mois, categories, autres, doubles }) {
+  const periode = el("div", { class: "aide-doublons" }, el("p", {}, "Sans servir depuis"),
+    el("div", { class: "choix", role: "group", "aria-label": "Sans servir depuis" }, ...Object.entries(PERIODES).map(([m, nom]) =>
+      el("button", { "aria-pressed": String(Number(m) === mois), onclick: async () => {
+        await trierOublies(Number(m));
+        $("#oublies [aria-pressed=true]")?.focus();  // le bouton cliqué vient d'être redessiné
+      } }, nom))));
+  const n = categories.reduce((s, c) => s + c.elements.length, 0), total = categories.reduce((s, c) => s + c.octets, 0);
+  const notes = [autres && `${pluriel(autres, "Un autre fichier, plus petit, apparaîtra", "autres fichiers, plus petits, apparaîtront")} quand vous aurez trié ceux-ci.`,
+    doubles && `${pluriel(doubles, "Un fichier en double se trie", "fichiers en double se trient")} dans Doublons.`].filter(Boolean).join(" ");
+  const aide = notes ? [el("p", { class: "aide" }, notes)] : [];
+  if (!n) {
+    rien("oublies", "Aucun fichier oublié", `Vos gros fichiers ont tous servi, ou sont arrivés sur ce Mac, depuis moins ${mois === 12 ? "d'un an" : `de ${PERIODES[mois]}`}.`, chercherOublies);
+    return MODES.oublies.boite.replaceChildren(periode, ...aide);
+  }
+  presenter("oublies", { etat: "trouve", titre: `${octets(total)} oubliés`, agir: jeterOublies, relire: chercherOublies,
+    detail: `${pluriel(n, "Un fichier n'a laissé", "fichiers n'ont laissé")} aucune trace d'utilisation depuis ${PERIODES[mois]}. Un logiciel de montage peut lire un fichier sans laisser de trace : vérifiez vos projets.` });
+  const nuage = new Set(categories.flatMap((c) => c.elements.filter((e) => e.icloud).map((e) => e.id)));
+  dessinerCategories("oublies", categories, true, [periode], aide);
+  for (const c of casesDe("oublies")) if (nuage.has(c.dataset.id)) c.dataset.icloud = "1";
+}
+const PROJETS = "Si un montage ou un projet utilise un de ces fichiers, il ne le trouvera plus.";
+const nuages = () => cochees("oublies").some((c) => c.dataset.icloud) && "Certains sont dans iCloud : ils partiront aussi de vos autres appareils.";
+async function viderOublies(ids = cochees("oublies").map((c) => c.dataset.id)) {
+  presenter("oublies", { etat: "agit", bouton: "En cours…", bloque: true, relire: null });
+  const r = await api().jeter_oublies(ids);
+  viderReservoir("oublies");
+  return r;
+}
+async function jeterOublies() {
+  const ids = cochees("oublies").map((c) => c.dataset.id);
+  if (!await confirmer(`Mettre ${octets(MODES.oublies.choix)} à la corbeille ?`, [PROJETS, nuages(), "Vous pourrez les ressortir tant que la corbeille n'est pas vidée."].filter(Boolean).join(" "), "Mettre à la corbeille")) return;
+  dire(aLaCorbeille(await viderOublies(ids), "protégé, ou modifié depuis la recherche"));
+  await trierOublies();
+  dessinerCorbeille();
+}
+
 // --- Tout à la fois -----------------------------------------------------------------------------
 // Une carte par recherche, toujours d'accord avec l'onglet qui la détaille.
 const PARTIES = {
   caches: { nom: "Caches", sort: "Suppression définitive.", vider: viderCaches },
   doublons: { nom: "Fichiers en double", sort: "À la corbeille, sauf un exemplaire.", vider: viderDoublons },
   restes: { nom: "Restes d'applications", sort: "À la corbeille.", vider: viderRestes },
+  // `avis` : à la personne de juger, donc seul ce qu'elle coche compte dans le total.
+  oublies: { nom: "Fichiers oubliés", sort: "À la corbeille.", vider: viderOublies, avis: true },
 };
 let verifie = false, enGroupe = false;
 for (const [cle, p] of Object.entries(PARTIES)) {
@@ -260,6 +321,7 @@ for (const [cle, p] of Object.entries(PARTIES)) {
   p.carte = lier(el("div", { class: "categorie carte" }, el("header", {}, p.case, el("div", {}, el("h2", {}, p.nom), p.texte), p.poids, p.detail)), `${NET}:${cle}`);
 }
 const vu = (cle) => ["trouve", "agit"].includes(MODES[cle].etat);
+const compte = (cle) => (!vu(cle) ? 0 : PARTIES[cle].avis ? MODES[cle].choix : MODES[cle].total);
 const retenu = (cle) => (vu(cle) && PARTIES[cle].case.checked ? MODES[cle].choix : 0);
 
 function resumer() {
@@ -271,26 +333,31 @@ function resumer() {
     p.poids.textContent = vu(cle) && m.choix ? octets(m.choix) : "";
     p.detail.hidden = !vu(cle) && m.etat !== "echec";
     p.texte.textContent = { neuf: "En attente", cherche: m.avance != null ? m.detail : "Recherche…", agit: "Nettoyage…", echec: "La recherche a échoué. Relancez-la dans son détail.", rien: `${m.titre}.`, arrete: `${m.titre}.`,
-      trouve: m.choix ? `${octets(m.total)} trouvés. ${p.sort}` : `${octets(m.total)} trouvés, rien de coché : ouvrez le détail pour choisir.` }[m.etat];
+      trouve: `${octets(m.total)} ${p.avis ? "à revoir" : "trouvés"}` + (m.choix ? `. ${p.sort}` : ", rien de coché : ouvrez le détail pour choisir.") }[m.etat];
   }
-  const choix = somme(cles.map(retenu)), total = somme(cles.map((c) => (vu(c) ? MODES[c].total : 0))), d = MODES.doublons;
+  const choix = somme(cles.map(retenu)), total = somme(cles.map(compte)), d = MODES.doublons, avis = vu("oublies") && MODES.oublies.total;
   const base = { choix, total, avance: null, relire: null, bloque: true };
   Object.assign(MODES.tout, base, en("agit") ? { titre: "Nettoyage en cours", detail: "Quelques secondes suffisent en général.", bouton: "En cours…" }
     : en("cherche") ? { titre: "Vérification en cours", detail: "Cela peut prendre quelques minutes si vous avez beaucoup de gros fichiers.", bouton: "Arrêter", bloque: d.etat !== "cherche" || d.bloque, agir: arreterDoublons, avance: d.etat === "cherche" ? d.avance : null }
       : total ? { titre: `${octets(total)} à récupérer`, detail: "Le plus sûr est coché d'avance. Ouvrez un détail pour choisir vous-même.", bouton: choix ? `Nettoyer ${octets(choix)}` : "Rien de sélectionné", bloque: !choix, agir: nettoyerTout, relire: verifierTout }
         : { bouton: "Tout vérifier", bloque: false, agir: verifierTout, ...(en("echec", "arrete")
           ? { titre: "Vérification incomplète", detail: "Une recherche n'est pas allée au bout. Relancez la vérification." }
-          : { titre: "Rien à nettoyer", detail: "Aucun cache, doublon ni reste d'application à retirer." }) });
-  MODES.tout.gouttes = en("cherche") || !total ? [] : cles.map((c) => [c, vu(c) ? MODES[c].total - retenu(c) : 0]).filter(([, reste]) => reste > 0)
+          : avis ? { titre: `${octets(avis)} à revoir`, detail: "Rien d'autre à nettoyer. Ouvrez le détail des fichiers oubliés pour choisir." }
+            : { titre: "Rien à nettoyer", detail: "Aucun cache, doublon, reste d'application ni fichier oublié à retirer." }) });
+  MODES.tout.gouttes = en("cherche") || !total ? [] : cles.map((c) => [c, compte(c) - retenu(c)]).filter(([, reste]) => reste > 0)
     .map(([c, reste]) => goutte(c, PARTIES[c].nom, reste, total, "non sélectionnés"));
 }
-/** Les restes passent avant les caches : ce qui est aux deux ne doit compter qu'une fois. */
+/**
+ * Les restes passent avant les caches : ce qui est aux deux ne doit compter qu'une fois.
+ * Les oubliés passent avant les doublons, dont la lecture laisserait une trace récente.
+ */
 async function verifierTout() {
   verifie = enGroupe = true;
   MODES.tout.boite.replaceChildren(...Object.values(PARTIES).map((p) => p.carte));
   for (const p of Object.values(PARTIES)) p.case.checked = true;
-  presenter("caches", { etat: "cherche", bouton: "Recherche…", bloque: true, relire: null });
-  const doublons = MODES.doublons.etat === "cherche" ? null : chercherDoublons();
+  const attente = { etat: "cherche", bouton: "Recherche…", bloque: true, relire: null, avance: null }, lances = MODES.doublons.etat === "cherche";
+  for (const c of lances ? ["caches"] : ["caches", "doublons"]) presenter(c, attente);
+  const doublons = chercherOublies().then(() => lances || chercherDoublons());
   await chercherRestes();
   await chercherCaches();
   dessinerCorbeille();
@@ -298,10 +365,10 @@ async function verifierTout() {
   enGroupe = false;
 }
 async function nettoyerTout() {
-  const cles = Object.keys(PARTIES).filter(retenu), caches = retenu("caches"), doublons = retenu("doublons"), jetes = doublons + retenu("restes");
+  const cles = Object.keys(PARTIES).filter(retenu), caches = retenu("caches"), doublons = retenu("doublons"), oublies = retenu("oublies"), jetes = doublons + oublies + retenu("restes");
   const phrases = [caches && `${octets(caches)} de caches seront supprimés définitivement. Les applications les recréeront au besoin.`,
     jetes && `${octets(jetes)} iront à la corbeille, et pourront en ressortir tant qu'elle n'est pas vidée.`,
-    doublons && "Un exemplaire de chaque fichier en double reste en place. Si un montage ou un projet utilise une des copies jetées, il ne la trouvera plus."];
+    [doublons && "Un exemplaire de chaque fichier en double reste en place.", (doublons || oublies) && PROJETS, oublies && nuages()].filter(Boolean).join(" ")];
   if (!await confirmer(`Nettoyer ${octets(caches + jetes)} ?`, phrases.filter(Boolean).join("\n\n"), "Nettoyer")) return;
   enGroupe = true;
   for (const c of cles) presenter(c, { etat: "agit", bloque: true, relire: null });
@@ -320,6 +387,7 @@ async function nettoyerTout() {
     try { finDoublons(await api().etat_doublons()); }
     catch (e) { console.error(e); presenter("doublons", { etat: "echec", bouton: "Rechercher", bloque: false, agir: chercherDoublons }); }
   }
+  if (cles.includes("oublies")) await trierOublies();
   if (cles.includes("restes")) await chercherRestes();
   if (cles.includes("caches")) await chercherCaches();
   enGroupe = false;

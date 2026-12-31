@@ -17,6 +17,7 @@ from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
 from vigie.mesures import VOLUME, Collecteur, Journal
 from vigie.nettoyage import Entretien, relever_en_arriere_plan
+from vigie.oublies import MOIS, Oublies
 from vigie.restes import Restes
 
 MAC = sys.platform == "darwin"
@@ -74,7 +75,8 @@ class Preferences:
             # l'accès aux dossiers : une autre empreinte ferait revenir les demandes de macOS.
             "lundi": True, "semaine": None, "acces": None,
             # Annoncer les nouvelles versions, et la dernière déjà annoncée.
-            "versions": True, "annoncee": None}
+            "versions": True, "annoncee": None,
+            "oublies": 6}  # mois sans servir avant qu'un fichier compte comme oublié
         try:
             with open(self._fichier, encoding="utf-8") as f:
                 self._valeurs.update(json.load(f))
@@ -137,9 +139,23 @@ class Pont:
     def jeter_restes(self, identifiants):
         return self._v.restes.jeter([str(i) for i in identifiants])
 
+    def chercher_oublies(self):
+        self._v.oublies.chercher()
+        return self.trier_oublies()
+
+    def trier_oublies(self, mois=None):
+        """Reprend la dernière recherche. Les fichiers en double se trient dans leur onglet."""
+        if mois in MOIS:
+            self._v.prefs["oublies"] = mois
+        return self._v.oublies.trier(self._v.prefs["oublies"], self._v.doublons.chemins())
+
+    def jeter_oublies(self, identifiants):
+        return self._v.oublies.jeter([str(i) for i in identifiants])
+
     def montrer_element(self, ident):
-        """Montre une copie ou un reste dans le Finder."""
-        return self._v.doublons.montrer(str(ident)) or self._v.restes.montrer(str(ident))
+        """Montre dans le Finder un élément de l'onglet Nettoyage."""
+        return any(x.montrer(str(ident)) for x in (
+            self._v.doublons, self._v.restes, self._v.oublies))
 
     def analyser(self):
         m = self._v.collecteur.instantane()
@@ -242,6 +258,7 @@ class Vigie:
         self.applications = Applications()
         self.doublons = Doublons()
         self.restes = Restes()
+        self.oublies = Oublies()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:

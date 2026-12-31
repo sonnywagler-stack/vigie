@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.9",
+    "points": [
+      "Nettoyage retrouve vos fichiers oubliés : gros fichiers et vieux téléchargements qui n'ont pas servi depuis 3 mois, 6 mois ou un an.",
+      "Ceux dont le dossier sert encore sont à part, et rien n'est coché d'avance, sauf les installateurs venus d'Internet.",
+      "« Tout vérifier » les cherche aussi."
+    ]
+  },
+  {
     "version": "1.8",
     "points": [
       "Nettoyage a un bouton « Tout vérifier » : caches, doublons et restes d'applications sont cherchés d'un seul coup.",

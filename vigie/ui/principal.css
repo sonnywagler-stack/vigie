@@ -159,6 +159,9 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .doublon input:checked ~ b { color: var(--net); }
 .aide-doublons { display: flex; align-items: center; gap: 6px; padding: 6px 0 4px; }
 .aide-doublons p { flex: 1; font-size: 12px; margin-right: 12px; }
+.aide-doublons .choix button { padding: 5px 12px; font-size: 12px; }
+#oublies .aide-doublons { justify-content: flex-start; }
+#oublies .aide-doublons p { flex: none; margin-right: 4px; }
 .elements b { font-weight: 600; }
 .categorie input, dialog input { appearance: none; -webkit-appearance: none; width: 20px; height: 20px; flex: none; margin: 0; border-radius: 7px; border: 2px solid var(--encre2); background: center / 0 no-repeat; transition: background-size .35s var(--souple), background-color .2s, border-color .2s; }
 .categorie input:checked, .categorie input:indeterminate, dialog input:checked { background-color: var(--net); border-color: var(--net); background-size: 14px; }

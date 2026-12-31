@@ -467,7 +467,7 @@ def doublons_et_restes(js):
 
 
 def tout_verifier(js):
-    """Les trois recherches d'un coup, puis un seul nettoyage, sur nos fichiers seulement."""
+    """Toutes les recherches d'un coup, puis un seul nettoyage, sur nos fichiers seulement."""
     maison = os.path.expanduser("~")
     films = os.path.join(maison, "Movies", "Essai Vigie")
     caches = os.path.join(maison, "Library", "Caches")
@@ -508,6 +508,7 @@ def tout_verifier(js):
     # Ne garder que nos fichiers.
     js("for (const [cle, notre] of [['caches', (c) => c.dataset.nom === 'essai-vigie-cache'],"
        " ['restes', (c) => c.dataset.nom === 'Disparue'],"
+       " ['oublies', () => false],"
        " ['doublons', (c) => c.closest('.doublon').textContent.includes('Essai Vigie')]])"
        " for (const c of casesDe(cle)) if (c.checked && !notre(c)) c.click()")
     verifier("nos fichiers seuls", attendre(
@@ -529,6 +530,52 @@ def tout_verifier(js):
     capture("26-tout-apres")
     shutil.rmtree(films)
     os.rmdir(ordinaire)
+    js("document.querySelector('#t-direct').click()")
+
+
+def fichiers_oublies(js):
+    """L'horloge de Vigie avance de 400 jours : ce qui est créé ici paraît vieux d'autant."""
+    maison, futur = os.path.expanduser("~"), time.time() + 400 * 86400
+    film, projet = (os.path.join(maison, "Movies", n) for n in ("Essai Vigie", "Essai projet"))
+    vieux, rush = os.path.join(film, "vieux.mov"), os.path.join(projet, "rushes", "a.mov")
+    installateur = os.path.join(maison, "Downloads", "essai-vigie.dmg")
+    contenu = os.urandom(60 * 10 ** 6)
+    for i, chemin in enumerate((vieux, rush, installateur)):
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        with open(chemin, "wb") as f:
+            f.write(contenu + bytes(i + 1))
+    subprocess.run(["xattr", "-w", "com.apple.quarantine", "0083;5f000000;Safari;",
+                    installateur], check=True)
+    montage = os.path.join(projet, "montage.txt")
+    with open(montage, "w") as f:
+        f.write("en cours")
+    os.utime(montage, (futur, futur))
+    genres = lambda: {e["nom"]: c["cle"] for c in v.oublies.trier(6)["categories"]  # noqa: E731
+                      for e in c["elements"]}
+    v.oublies.chercher()
+    verifier("rien d'oublié parmi nos fichiers neufs",
+             {"vieux.mov", "a.mov", "essai-vigie.dmg"} & set(genres()), set())
+    v.oublies._horloge = lambda: time.time() + 400 * 86400
+    jeter = cocher_et_jeter(js, "oublies")
+    print("oubliés :", js("[...document.querySelectorAll('#oublies .elements li')].map("
+                          "l => l.innerText.replace(/\\n+/g, ' ')).join(' | ')")[:1500])
+    g = genres()
+    verifier("genres", (g.get("vieux.mov"), g.get("a.mov"), g.get("essai-vigie.dmg")),
+             ("fichiers", "voisins", "installateurs"))
+    js("casesDe('oublies').forEach(c => { const notre ="
+       " ['vieux.mov', 'essai-vigie.dmg'].includes(c.dataset.nom);"
+       " if (c.checked !== notre) c.click(); })")
+    time.sleep(1)
+    capture("27-oublies")
+    jeter("28-oublies-confirmer")
+    verifier("oubliés partis", attendre(
+        lambda: not os.path.exists(vieux) and not os.path.exists(installateur), 15))
+    verifier("le rush du projet reste", os.path.exists(rush))
+    time.sleep(1.5)
+    print("message :", js("document.querySelector('#message').textContent"))
+    v.oublies._horloge = time.time
+    shutil.rmtree(film)
+    shutil.rmtree(projet)
     js("document.querySelector('#t-direct').click()")
 
 
@@ -701,6 +748,7 @@ def essai():
     desinstallation(js)
     doublons_et_restes(js)
     tout_verifier(js)
+    fichiers_oublies(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

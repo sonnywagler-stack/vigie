@@ -77,6 +77,46 @@ def _est_paquet(chemin, nom):
     return bool(NSWorkspace.sharedWorkspace().isFilePackageAtPath_(chemin))
 
 
+def personnels(maison, continuer=lambda: None):
+    """Parcourt les fichiers rangés par la personne, sans suivre aucun lien.
+
+    Donne (chemin, infos) pour chaque fichier et chaque paquet, sans entrer dans ces
+    derniers, et (dossier, None) pour un dossier illisible.
+    """
+    appareil = os.stat(maison).st_dev
+    pile = [maison]
+    while pile:
+        continuer()
+        dossier = pile.pop()
+        racine = dossier == maison
+        try:
+            with os.scandir(dossier) as entrees:
+                entrees = list(entrees)
+        except OSError:
+            yield dossier, None
+            continue
+        if not racine and any(e.name in PROJET for e in entrees):
+            continue
+        for e in entrees:
+            if e.name.startswith(".") or e.name.lower() in IGNORES:
+                continue
+            if racine and e.name in ("Library", "Applications"):
+                continue
+            try:
+                infos = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if getattr(infos, "st_flags", 0) & SF_DATALESS or infos.st_dev != appareil:
+                continue
+            if stat.S_ISDIR(infos.st_mode):
+                if _est_paquet(e.path, e.name):
+                    yield e.path, infos
+                else:
+                    pile.append(e.path)
+            elif stat.S_ISREG(infos.st_mode) and not e.name.endswith(MORCEAUX):
+                yield e.path, infos
+
+
 def _date(infos):
     return getattr(infos, "st_birthtime", infos.st_mtime)
 
@@ -154,42 +194,17 @@ class Doublons:
             raise Arret
 
     def _lister(self):
-        """({taille: [(chemin, infos)]}, dossiers illisibles), sans suivre aucun lien."""
+        """({taille: [(chemin, infos)]}, dossiers illisibles)."""
         par_taille, vus, illisibles = {}, set(), 0
-        appareil = os.stat(self._maison).st_dev
-        pile = [self._maison]
-        while pile:
-            self._continuer()
-            dossier = pile.pop()
-            racine = dossier == self._maison
-            try:
-                with os.scandir(dossier) as entrees:
-                    entrees = list(entrees)
-            except OSError:
+        for chemin, infos in personnels(self._maison, self._continuer):
+            if infos is None:
                 illisibles += 1
-                continue
-            if not racine and any(e.name in PROJET for e in entrees):
-                continue
-            for e in entrees:
-                if e.name.startswith(".") or e.name.lower() in IGNORES:
-                    continue
-                if racine and e.name in ("Library", "Applications"):
-                    continue
-                try:
-                    infos = e.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if getattr(infos, "st_flags", 0) & SF_DATALESS or infos.st_dev != appareil:
-                    continue
-                if stat.S_ISDIR(infos.st_mode):
-                    if not _est_paquet(e.path, e.name):
-                        pile.append(e.path)
-                elif stat.S_ISREG(infos.st_mode) and not e.name.endswith(MORCEAUX):
-                    self._etat["vus"] += 1
-                    # Deux noms d'un même fichier (lien physique) n'occupent sa place qu'une fois.
-                    if infos.st_size >= MINI and infos.st_ino not in vus:
-                        vus.add(infos.st_ino)
-                        par_taille.setdefault(infos.st_size, []).append((e.path, infos))
+            elif stat.S_ISREG(infos.st_mode):
+                self._etat["vus"] += 1
+                # Deux noms d'un même fichier (lien physique) n'occupent sa place qu'une fois.
+                if infos.st_size >= MINI and infos.st_ino not in vus:
+                    vus.add(infos.st_ino)
+                    par_taille.setdefault(infos.st_size, []).append((chemin, infos))
         return par_taille, illisibles
 
     def _comparer(self, par_taille, illisibles):
@@ -288,6 +303,11 @@ class Doublons:
             "id": c.ident, "nom": c.nom, "octets": c.octets, "date": c.date,
             "lieu": "~" + c.dossier[len(self._maison):], "fixe": c.partagee,
             "coche": c is not garde and self._evidente(c, garde)} for c in groupe]}
+
+    def chemins(self):
+        """Tous les exemplaires de la dernière recherche."""
+        with self._verrou:
+            return {c.chemin for g in self._groupes for c in g}
 
     def montrer(self, ident):
         with self._verrou:
