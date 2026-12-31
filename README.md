@@ -46,7 +46,10 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
   - « Ce qui a grossi » compare deux analyses du stockage. Après la première, Vigie
     la refait une fois par jour, au ralenti et seulement sur secteur.
   - Le lundi, une bulle résume la semaine. Elle se coupe dans l'onglet.
-- **Stockage** : la place occupée par dossier et les fichiers de plus de 200 Mo.
+- **Stockage** : la place occupée par dossier et les fichiers de plus de 200 Mo, sur ce
+  Mac et sur chaque disque externe branché. Un disque externe s'éjecte aussi d'ici, ou
+  du panneau ; s'il est retenu, Vigie dit par quel logiciel. Un disque externe n'est lu
+  qu'à votre demande, et un disque Time Machine jamais.
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
   que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
@@ -55,7 +58,7 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
   - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
     et vos documents ne sont jamais proposés.
   - **Montage** : caches et rendus de DaVinci Resolve, Premiere Pro et After Effects, à
-    leurs emplacements habituels sur ce Mac. Ils vont à la corbeille, logiciel fermé, et
+    leurs emplacements habituels sur ce Mac, et sur les disques externes choisis. Ils vont à la corbeille, logiciel fermé, et
     ceux qui n'ont pas servi depuis 30 jours sont cochés d'avance ; les proxys et médias
     optimisés, jamais. Pour Final Cut Pro, iMovie et CapCut, Vigie mesure la place prise
     et indique où la libérer dans le logiciel.

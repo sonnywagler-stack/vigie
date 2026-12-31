@@ -35,6 +35,7 @@ function afficherMode() {
   relire.onclick = m.relire;
   document.querySelectorAll("#net-mode button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.mode === mode));
   for (const [cle, { boite }] of Object.entries(MODES)) boite.hidden = cle !== mode;
+  dessinerOu();
   const part = m.avance ?? (m.total ? m.choix / m.total : 0);
   niveau(NET, 92 * part);
   $("#net-total").textContent = m.avance != null ? pct(100 * m.avance) : m.total ? octets(m.choix) : "0";
@@ -144,23 +145,47 @@ async function nettoyer() {
 }
 
 // --- Montage vidéo ----------------------------------------------------------------------------
+// Les disques externes où chercher aussi, au choix de la personne.
+const pourMontage = () => externes.filter((d) => !d.sauvegarde && !d.lecture_seule);
+function dessinerOu() {
+  const disques = pourMontage(), ou = $("#net-ou"), occupe = ["cherche", "agit"].includes(MODES.montage.etat);
+  ou.hidden = mode !== "montage" || !disques.length;
+  const image = JSON.stringify([occupe, disques.map((d) => [d.id, d.nom, d.montage])]);
+  if (ou.dataset.image === image) return;
+  ou.dataset.image = image;
+  $("div", ou).replaceChildren(...disques.map((d) => el("label", { class: "bascule" },
+    el("input", { type: "checkbox", role: "switch", checked: d.montage, disabled: occupe, onchange: (e) => chercherSur(d.id, e.target.checked) }), el("i", { "aria-hidden": "true" }), d.nom)));
+}
+async function chercherSur(id, actif) {
+  await api().choisir_disque(id, actif);
+  externes = externes.map((d) => (d.id === id ? { ...d, montage: actif } : d));
+  dessinerOu();
+  if (["trouve", "rien"].includes(MODES.montage.etat)) chercherMontage();
+}
+function arreterMontage() {
+  presenter("montage", { bloque: true });
+  api().arreter_montage();
+}
 function chercherMontage() {
   return rechercher("montage", async () => {
-    const { categories, ignores, logiciels } = await api().chercher_montage();
+    if (pourMontage().some((d) => d.montage)) presenter("montage", { bouton: "Arrêter", bloque: false, agir: arreterMontage });
+    const { categories, ignores, logiciels, refuses, arrete } = await api().chercher_montage();
     const total = categories.reduce((s, c) => s + c.octets, 0), mesure = logiciels.reduce((s, l) => s + l.octets, 0);
-    const ouverts = ignores.length ? `Logiciels ouverts, laissés de côté : ${ignores.join(", ")}. Quittez-les pour les inclure.` : "";
+    const avis = [arrete && "Recherche arrêtée avant la fin.",
+      ignores.length && `Logiciels ouverts, laissés de côté : ${ignores.join(", ")}. Quittez-les pour les inclure.`,
+      refuses.length && `Disques non lus : ${refuses.join(", ")}. Analysez-les dans l'onglet Stockage pour savoir pourquoi.`].filter(Boolean).join(" ");
     const aFaire = logiciels.length ? [el("div", { class: "categorie" },
       el("header", {}, el("div", {}, el("h2", {}, "À libérer dans le logiciel"), el("p", {}, "Ces fichiers se recréent aussi, mais seul le logiciel peut les retirer proprement.")), el("b", {}, octets(mesure))),
       el("ul", { class: "elements conseils" }, ...logiciels.map((l) => el("li", {},
         el("span", {}, l.nom, el("small", { title: l.conseil }, l.conseil)), el("b", {}, octets(l.octets)), voir(l.id, l.nom)))))] : [];
     if (!total) {
       rien("montage", mesure ? `${octets(mesure)} à libérer dans ${[...new Set(logiciels.map((l) => l.logiciel))].join(", ")}` : "Aucun cache de montage",
-        ouverts || (mesure ? "Vigie mesure ces fichiers sans y toucher." : "Vigie regarde les emplacements habituels de ce Mac, pas les disques externes."), chercherMontage);
+        avis || (mesure ? "Vigie mesure ces fichiers sans y toucher." : "Vigie a regardé les emplacements habituels de ces logiciels."), chercherMontage);
       presenter("montage", { detaille: mesure > 0 });
       return MODES.montage.boite.replaceChildren(...aFaire);
     }
     presenter("montage", { etat: "trouve", titre: `${octets(total)} de caches vidéo`, agir: jeterMontage, relire: chercherMontage,
-      detail: ouverts || "Le logiciel les recrée à partir de vos rushes. Cochés d'avance\u00a0: ceux qui n'ont pas servi depuis 30 jours." });
+      detail: avis || "Le logiciel les recrée à partir de vos rushes. Cochés d'avance\u00a0: ceux qui n'ont pas servi depuis 30 jours." });
     dessinerCategories("montage", categories, true, [], aFaire);
   });
 }
@@ -361,6 +386,8 @@ const vu = (cle) => ["trouve", "agit"].includes(MODES[cle].etat);
 const compte = (cle) => (!vu(cle) ? 0 : PARTIES[cle].avis ? MODES[cle].choix : MODES[cle].total);
 const retenu = (cle) => (vu(cle) && PARTIES[cle].case.checked ? MODES[cle].choix : 0);
 
+const arretables = () => ["montage", "doublons"].filter((c) => MODES[c].etat === "cherche" && !MODES[c].bloque);
+
 function resumer() {
   const cles = Object.keys(PARTIES), en = (...etats) => cles.some((c) => etats.includes(MODES[c].etat));
   for (const [cle, p] of Object.entries(PARTIES)) {
@@ -375,7 +402,7 @@ function resumer() {
   const choix = somme(cles.map(retenu)), total = somme(cles.map(compte)), d = MODES.doublons, avis = vu("oublies") && MODES.oublies.total;
   const base = { choix, total, avance: null, relire: null, bloque: true };
   Object.assign(MODES.tout, base, en("agit") ? { titre: "Nettoyage en cours", detail: "Quelques secondes suffisent en général.", bouton: "En cours…" }
-    : en("cherche") ? { titre: "Vérification en cours", detail: "Cela peut prendre quelques minutes si vous avez beaucoup de gros fichiers.", bouton: "Arrêter", bloque: d.etat !== "cherche" || d.bloque, agir: arreterDoublons, avance: d.etat === "cherche" ? d.avance : null }
+    : en("cherche") ? { titre: "Vérification en cours", detail: "Cela peut prendre quelques minutes si vous avez beaucoup de gros fichiers.", bouton: "Arrêter", bloque: !arretables().length, agir: () => arretables().forEach((c) => (c === "montage" ? arreterMontage() : arreterDoublons())), avance: d.etat === "cherche" ? d.avance : null }
       : total ? { titre: `${octets(total)} à récupérer`, detail: "Le plus sûr est coché d'avance. Ouvrez un détail pour choisir vous-même.", bouton: choix ? `Nettoyer ${octets(choix)}` : "Rien de sélectionné", bloque: !choix, agir: nettoyerTout, relire: verifierTout }
         : { bouton: "Tout vérifier", bloque: false, agir: verifierTout, ...(en("echec", "arrete")
           ? { titre: "Vérification incomplète", detail: "Une recherche n'est pas allée au bout. Relancez la vérification." }

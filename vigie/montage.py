@@ -7,7 +7,8 @@ Règles de sécurité :
 - ce qui a servi depuis moins de 30 jours n'est pas coché d'avance, ni les proxys :
   les originaux peuvent être sur un disque débranché ;
 - les bibliothèques de Final Cut Pro et d'iMovie, et le cache de CapCut, sont seulement
-  mesurés : leurs éditeurs demandent de les vider depuis le logiciel.
+  mesurés : leurs éditeurs demandent de les vider depuis le logiciel ;
+- un disque externe n'est parcouru que si la personne l'a choisi.
 """
 
 import itertools
@@ -16,7 +17,8 @@ import stat
 import threading
 import time
 
-from vigie.doublons import personnels
+from vigie import disques as externes
+from vigie.doublons import IGNORES, Arret, personnels
 from vigie.nettoyage import (NUMEROS, _place, applications_ouvertes, mettre_a_la_corbeille,
                              reveler)
 from vigie.oublies import lire_paquet, signe
@@ -34,6 +36,8 @@ RESOLVE = ("com.blackmagic-design.davinciresolve", "davinci resolve")
 RENDUS = {"cacheclip", ".cacheclip"}
 PROXYS = {"optimizedmedia", "proxymedia"}
 APERCUS = {"adobe premiere pro video previews", "adobe premiere pro audio previews"}
+MEDIAS = {"media cache files", "media cache", "peak files"}
+DISQUE_AE = "adobe after effects disk cache"
 
 CATEGORIES = (
     ("rendus", "Caches et rendus",
@@ -48,6 +52,12 @@ IMOVIE = ("iMovie", "Dans iMovie : Réglages, puis Supprimer à côté de Fichie
 CAPCUT = ("CapCut", "Dans CapCut : ouvrez les réglages, puis videz le cache.")
 BIBLIOTHEQUES = {".fcpbundle": FINAL_CUT, ".fcpcache": FINAL_CUT, ".imovielibrary": IMOVIE}
 GENERES = {"render files", "transcoded media"}
+
+
+def _entier(nom):
+    """Ce dossier est un cache : inutile de parcourir ses fichiers un à un."""
+    return (nom in RENDUS or nom in PROXYS or nom in APERCUS or nom in MEDIAS
+            or nom.startswith(DISQUE_AE))
 
 
 def mesurer(chemin, garder=()):
@@ -87,12 +97,45 @@ class Montage:
         self._corbeille = corbeille
         self._horloge = horloge
         self._verrou = threading.Lock()
+        self._arret = threading.Event()
+        self._disques = ()  # [(nom, emplacement)] des disques externes de la recherche
         self._table = {}  # identifiant: (marques du logiciel, [(dossier, garder, octets)])
         self._mesures = {}  # identifiant: ce que Vigie mesure sans y toucher
 
     # --- Recherche --------------------------------------------------------
 
-    def _reperer(self):
+    def arreter(self):
+        """La recherche en cours s'arrête là, et donne ce qu'elle a déjà trouvé."""
+        self._arret.set()
+
+    def _continuer(self):
+        if self._arret.is_set():
+            raise Arret
+
+    def _parcourir(self):
+        """([caches et bibliothèques trouvés], [disques qui se refusent], arrêté en route)."""
+        # Les autres recherches évitent « Adobe », où Premiere Pro range aussi ses projets.
+        ignores = IGNORES - {"adobe"}
+        racines = [personnels(self._maison, self._continuer, _entier, ignores=ignores)]
+        refuses = []
+        for nom, chemin in self._disques:
+            try:
+                externes.ouvrir(chemin)
+            except externes.Refus:
+                refuses.append(nom)
+                continue
+            racines.append(personnels(chemin, self._continuer, _entier,
+                                      externes.SYSTEME + ("Users",), ignores))
+        dossiers = []
+        try:
+            for chemin, infos in itertools.chain(*racines):
+                if infos is not None and stat.S_ISDIR(infos.st_mode):
+                    dossiers.append(chemin)
+        except Arret:
+            return dossiers, refuses, True
+        return dossiers, refuses, False
+
+    def _reperer(self, dossiers):
         """([(catégorie, logiciel, marques, nom, [(dossier, garder)])], bibliothèques)."""
         commun = os.path.join(self._maison, "Library", "Application Support", "Adobe", "Common")
         disque = os.path.join(self._maison, "Library", "Caches", "Adobe", "After Effects")
@@ -103,20 +146,17 @@ class Montage:
             ("rendus", "Adobe", ADOBE, "After Effects, cache disque",
              [(d, ()) for version in sous_dossiers(disque) for d in sous_dossiers(version)
               if os.path.basename(d).startswith("Adobe After Effects Disk Cache")])]
-        apercus, bibliotheques = {}, []
-        entiers = RENDUS | PROXYS | APERCUS
-        parcours = [personnels(self._maison, entiers=entiers)]
-        # Premiere Pro range ses projets dans ce dossier, que la recherche générale évite.
-        documents = os.path.join(self._maison, "Documents", "Adobe")
-        if os.path.isdir(documents) and not os.path.islink(documents):
-            parcours.append(personnels(documents, entiers=entiers))
-        for chemin, infos in itertools.chain(*parcours):
-            if infos is None or not stat.S_ISDIR(infos.st_mode):
-                continue
+        apercus, medias, bibliotheques = {}, {}, []
+        for chemin in dossiers:
             parent, nom = os.path.split(chemin)
             bas = nom.lower()
             if bas in APERCUS:
                 apercus.setdefault(parent, []).append((chemin, ()))
+            elif bas in MEDIAS:
+                medias.setdefault(parent, []).append((chemin, ()))
+            elif bas.startswith(DISQUE_AE):
+                trouves.append(("rendus", "Adobe", ADOBE, "After Effects, cache disque",
+                                [(chemin, ())]))
             elif bas in PROXYS:
                 trouves.append(("proxys", "DaVinci Resolve", RESOLVE, "DaVinci Resolve, " + nom,
                                 [(chemin, ())]))
@@ -131,13 +171,21 @@ class Montage:
             elif os.path.splitext(bas)[1] in BIBLIOTHEQUES:
                 bibliotheques.append(chemin)
         trouves += [("rendus", "Premiere Pro", ADOBE,
-                     "Premiere Pro, aperçus de « %s »" % os.path.basename(parent), dossiers)
-                    for parent, dossiers in apercus.items()]
+                     "Premiere Pro, aperçus de « %s »" % os.path.basename(parent), lies)
+                    for parent, lies in apercus.items()]
+        # « Media Cache » seul peut être n'importe quoi : Adobe pose toujours les deux.
+        trouves += [("rendus", "Adobe", ADOBE, "Premiere Pro et After Effects, cache média",
+                     lies) for lies in medias.values()
+                    if any(os.path.basename(c).lower() == "media cache files" for c, _ in lies)]
         return trouves, bibliotheques
 
-    def chercher(self):
+    def chercher(self, disques=()):
+        """`disques` : [(nom, emplacement)] des disques externes où chercher aussi."""
         ouvertes, limite = applications_ouvertes(), self._horloge() - REPOS
-        trouves, bibliotheques = self._reperer()
+        self._arret.clear()
+        self._disques = list(disques)
+        dossiers, refuses, arrete = self._parcourir()
+        trouves, bibliotheques = self._reperer(dossiers)
         table, listes, ignores = {}, {c[0]: [] for c in CATEGORIES}, set()
         for categorie, logiciel, marques, nom, dossiers in trouves:
             lus = []
@@ -166,7 +214,8 @@ class Montage:
             categories.append({"cle": cle, "titre": titre, "detail": detail,
                                "precoche": precoche, "elements": elements,
                                "octets": sum(e["octets"] for e in elements)})
-        return {"categories": categories, "ignores": sorted(ignores), "logiciels": logiciels}
+        return {"categories": categories, "ignores": sorted(ignores), "logiciels": logiciels,
+                "refuses": refuses, "arrete": arrete}
 
     def _mesurer_seulement(self, bibliotheques):
         """Ce qui se vide depuis le logiciel : ({identifiant: chemin}, fiches)."""
@@ -191,7 +240,11 @@ class Montage:
         return mesures, sorted(fiches, key=lambda f: -f["octets"])
 
     def _lieu(self, chemin):
-        return "~" + os.path.dirname(chemin)[len(self._maison):]
+        dossier = os.path.dirname(chemin)
+        for nom, racine in self._disques:
+            if chemin.startswith(racine + os.sep):
+                return nom + dossier[len(racine):]
+        return "~" + dossier[len(self._maison):]
 
     @staticmethod
     def _tourne(marques, ouvertes):

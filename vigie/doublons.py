@@ -34,7 +34,7 @@ IGNORES = {"node_modules", "site-packages", "venv", "pods", "deriveddata", "__py
            "media.localized", "itunes media",  # fichiers suivis un à un par Musique et TV
            # Caches de montage : ils se trient dans leur propre recherche.
            "cacheclip", "proxymedia", "adobe premiere pro video previews",
-           "adobe premiere pro audio previews"}
+           "adobe premiere pro audio previews", "media cache files", "peak files"}
 # Un dossier qui contient l'un d'eux est un projet ou un outil : tout y est à sa place.
 PROJET = {".git", ".svn", ".hg", "pyvenv.cfg", "conda-meta", "package.json", "Cargo.toml",
           "go.mod"}
@@ -80,12 +80,14 @@ def _est_paquet(chemin, nom):
     return bool(NSWorkspace.sharedWorkspace().isFilePackageAtPath_(chemin))
 
 
-def personnels(maison, continuer=lambda: None, entiers=frozenset()):
+def personnels(maison, continuer=lambda: None, entier=lambda nom: False,
+               evites=("Library", "Applications"), ignores=IGNORES):
     """Parcourt les fichiers rangés par la personne, sans suivre aucun lien.
 
     Donne (chemin, infos) pour chaque fichier et chaque paquet, sans entrer dans ces
-    derniers, et (dossier, None) pour un dossier illisible. Les dossiers dont le nom, en
-    minuscules, est dans `entiers` sont donnés comme des paquets, même cachés ou ignorés.
+    derniers, et (dossier, None) pour un dossier illisible. Un dossier est donné comme un
+    paquet, même caché ou ignoré, si `entier` accepte son nom en minuscules. `evites` : les
+    dossiers à laisser de côté à la racine.
     """
     appareil = os.stat(maison).st_dev
     pile = [maison]
@@ -102,10 +104,10 @@ def personnels(maison, continuer=lambda: None, entiers=frozenset()):
         if not racine and any(e.name in PROJET for e in entrees):
             continue
         for e in entrees:
-            voulu = e.name.lower() in entiers
-            if not voulu and (e.name.startswith(".") or e.name.lower() in IGNORES):
+            voulu = entier(e.name.lower())
+            if not voulu and (e.name.startswith(".") or e.name.lower() in ignores):
                 continue
-            if racine and e.name in ("Library", "Applications"):
+            if racine and e.name in evites:
                 continue
             try:
                 infos = e.stat(follow_symlinks=False)

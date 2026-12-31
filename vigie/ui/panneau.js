@@ -215,7 +215,16 @@ async function fermer(l) {
   $("b", l).textContent = l.dataset.fin;
   setTimeout(() => { delete l.dataset.fin; fiches.delete(l.dataset.app); ficheDe(l.dataset.app); }, 6000);
 }
-// `liste` : [{ cle, texte, valeur, app, action }]. Une ligne qui change de rang glisse à sa place.
+// Un disque refusé reste en place, avec le nom de ce qui l'utilise. S'il part, sa ligne aussi.
+async function ejecter(l, id) {
+  l.classList.remove("quittable");
+  l.dataset.fin = $("b", l).textContent = "Éjection…";
+  const r = await api().ejecter(id);
+  l.dataset.fin = $("b", l).textContent = r.court;
+  l.title = r.message;
+  setTimeout(() => { delete l.dataset.fin; l.title = ""; l.classList.add("quittable"); }, 8000);
+}
+// `liste` : [{ cle, texte, valeur, app, disque, action }]. Une ligne qui change de rang glisse à sa place.
 function montrer(titre, liste, vide = "") {
   $("#titre").textContent = titre;
   const vues = new Set(liste.map((x) => x.cle));
@@ -227,6 +236,7 @@ function montrer(titre, liste, vide = "") {
     if (!l) {
       l = el(x.action ? "button" : "div", { class: "ligne naissante", onclick: x.action }, el("i"), el("span", {}, x.texte), el("b"));
       if (x.app) l.append(el("button", { class: "fermer", "aria-label": `Quitter ${x.app}`, onclick: () => fermer(l) }, "Quitter"));
+      if (x.disque) { l.append(el("button", { class: "fermer", "aria-label": `Éjecter ${x.texte}`, onclick: () => ejecter(l, x.disque) }, "Éjecter")); l.classList.add("quittable"); }
       l.style.setProperty("--rang", rang);
       lignes.set(x.cle, l);
       detail.append(l);
@@ -246,7 +256,7 @@ function lister() {
   if (choix === "disque") return montrer("Libérer de la place", [
     { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => api().ouvrir("stockage") },
     { cle: "nettoyer", texte: "Nettoyer les fichiers inutiles", valeur: "", action: () => api().ouvrir("nettoyage") },
-    ...(c?.volumes?.length ? c.volumes.slice(0, 1).map((v) => ({ cle: `volume ${v.nom}`, texte: v.nom, valeur: `${octets(v.disponible)} libres` }))
+    ...(m.externes?.length ? m.externes.slice(0, 1).map((d) => ({ cle: `disque ${d.id}`, disque: d.id, texte: d.nom, valeur: `${octets(d.disponible)} libres` }))
       : [{ cle: "applications", texte: "Désinstaller des applications", valeur: "", action: () => api().ouvrir("applications") }])]);
   if (choix === "net") return montrer("Applications sur le réseau", lignesApps(c?.applications ?? [], (a) => `↓ ${debit(a.recu)}  ↑ ${debit(a.envoye)}`),
     c?.applications ? "Aucun échange notable en ce moment." : "Mesure en cours…");
@@ -257,7 +267,7 @@ function lister() {
 // Certaines informations coûtent cher : elles ne sont lues que pour la capsule affichée.
 let enAttente = false;
 async function completer() {
-  if (enAttente || document.hidden || !["disque", "batterie", "net"].includes(choix)) return;
+  if (enAttente || document.hidden || !["batterie", "net"].includes(choix)) return;
   enAttente = true;
   try {
     const c = choix, r = await api().details(c);

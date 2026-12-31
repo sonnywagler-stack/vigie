@@ -240,7 +240,7 @@ function legende(ul, lignes) {
   ul.replaceChildren(...l.map(([couleur, nom, valeur]) => {
     const i = el("i");
     if (couleur) i.style.background = couleur; else i.hidden = true;
-    return el("li", {}, i, nom, el("b", {}, valeur));
+    return el("li", { title: nom }, i, el("span", {}, nom), el("b", {}, valeur));
   }));
 }
 const enseignes = { cpu: "var(--cpu)", ram: "var(--ram)" };
@@ -285,12 +285,14 @@ function dessinerBacs(m) {
   const cpu = passe === null ? m.cpu.total : m.historique.cpu[passe], ram = passe === null ? m.ram.pourcentage : m.historique.ram[passe];
   niveau(CPU, cpu, passe === null ? profilCoeurs(m.cpu.coeurs) : null);
   niveau(RAM, ram);
-  niveau(DISQUE, m.disque.pourcentage);
+  const externe = externeVu(), plein = externe ? remplissage(externe) : m.disque.pourcentage;
+  niveau(DISQUE, plein);
   if (m.batterie) niveau(BATTERIE, m.batterie.pourcentage);
   const chaleur = ["", "Légèrement chaud", "Chaud, vitesse réduite", "Très chaud, vitesse réduite"][m.thermique ?? 0];
   texteBac("cpu", pct(cpu), chaleur || (m.gpu != null ? `Graphismes ${pct(m.gpu)}` : `${m.cpu.coeurs.length} cœurs`));
   texteBac("ram", pct(ram), `${memoire(m.ram.total * ram / 100)} sur ${memoire(m.ram.total)}`);
-  texteBac("disque", pct(m.disque.pourcentage), `${octets(m.disque.disponible)} libres`);
+  texteBac("disque", pct(plein), `${octets((externe ?? m.disque).disponible)} libres`);
+  $(".bac[data-cle=disque] .nom").textContent = externe?.nom ?? "Stockage";
   if (m.batterie) texteBac("bat", pct(m.batterie.pourcentage), etatBatterie(m.batterie));
 
   // L'agitation dit l'activité : plus ça travaille, plus ça ondule.
@@ -306,6 +308,7 @@ function dessiner(m) {
   $(".verdict h1").textContent = m.verdict.titre;
   $(".verdict p").textContent = $(".verdict p").title = m.verdict.detail;
   if (prete !== m.version_prete) { prete = m.version_prete; nommerMaj(); }
+  suivreExternes(m.externes);
   dessinerBacs(m);
   gouttesProcessus(m);
 
@@ -322,7 +325,7 @@ function dessiner(m) {
   }
   if (ouvert === "disque") {
     const d = m.disque;
-    legende($("#disque-legende"), [[null, "Libre", octets(d.disponible)], [null, "Utilisé", octets(d.utilise)], [null, "Capacité", octets(d.total)], [null, "Lecture", debit(d.lecture)], [null, "Écriture", debit(d.ecriture)]]);
+    legende($("#disque-legende"), [[null, "Libre", octets(d.disponible)], [null, "Utilisé", octets(d.utilise)], [null, "Capacité", octets(d.total)], [null, "Lecture", debit(d.lecture)], [null, "Écriture", debit(d.ecriture)], ...externes.slice(0, 2).map((x) => [null, x.nom, `${octets(x.disponible)} libres`])]);
   }
   if (ouvert === "batterie" && m.batterie) {
     const b = m.batterie;
@@ -413,12 +416,13 @@ function gouttesDisque() {
     const total = plus.reduce((s, p) => s + p.octets, 0);
     return eau.definirGouttes(DISQUE, plus.map((p) => ({ id: p.id, nom: p.nom, valeur: `+${octets(p.octets)}`, titre: p.nom, detail: `${octets(p.octets)} de plus`, taille: p.octets / total * .5 })));
   }
-  if (vue !== "applications") return eau.definirGouttes(DISQUE, gouttesLieux);
+  if (vue !== "applications") return eau.definirGouttes(DISQUE, externeVu() ? gouttesExternes() : gouttesLieux);
   const grosses = [...(apps ?? [])].filter((a) => a.octets).sort((a, b) => b.octets - a.octets), total = grosses.reduce((s, a) => s + a.octets, 0);
   eau.definirGouttes(DISQUE, grosses.slice(0, 10).map((a) => ({ id: a.id, nom: a.nom, valeur: octets(a.octets), titre: a.nom, detail: octets(a.octets), taille: a.octets / total * .5 })));
 }
 $("#vers-stockage").onclick = () => choisir($("#t-stockage"), true);
 function dessinerStockage(m) {
+  if (dessinerExterne()) return;
   const d = m.disque;
   $("#st-titre").textContent = `${octets(d.disponible)} libres`;
   $("#st-detail").textContent = `${octets(d.utilise)} utilisés sur ${octets(d.total)}.` +
@@ -456,36 +460,42 @@ function resultatAnalyse(e) {
     ? `${nombre(e.illisibles)} dossiers protégés par macOS n'ont pas pu être lus. Pour les inclure, donnez à Vigie l'accès complet au disque dans Réglages Système, Confidentialité et sécurité.`
     : "Analyse terminée.";
   $("#st-resultat").hidden = false;
-  const max = Math.max(e.reste, ...e.dossiers.map((d) => d.octets), 1), total = derniere.disque.total;
   const lignes = [...e.dossiers, { nom: "macOS et le reste", octets: e.reste }];
-  gouttesLieux = lignes.filter((d) => d.octets > total / 500).map((d) => ({
-    id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, taille: d.octets / total }));
+  gouttesLieux = gouttesDe(lignes, derniere.disque.total);
   gouttesDisque();
-  $("#lieux").replaceChildren(...lignes.map((d) => {
+  dessinerLieux($("#lieux"), lignes);
+  dessinerFichiers($("#fichiers"), e.fichiers, "Aucun fichier de plus de 200 Mo dans vos dossiers.");
+}
+
+const gouttesDe = (lignes, total) => lignes.filter((d) => d.octets > total / 500).map((d) => ({
+  id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, taille: d.octets / total }));
+
+function dessinerLieux(ul, lignes) {
+  const max = Math.max(1, ...lignes.map((d) => d.octets));
+  ul.replaceChildren(...lignes.map((d) => {
     const i = el("i");
-    const li = lier(el("li", {}, el("span", {}, d.nom), el("div", { class: "trait" }, i), el("b", {}, d.bloque ? "Accès refusé" : octets(d.octets))), `${DISQUE}:${d.nom}`);
+    const li = lier(el("li", {}, el("span", { title: d.nom }, d.nom), el("div", { class: "trait" }, i), el("b", {}, d.bloque ? "Accès refusé" : octets(d.octets))), `${DISQUE}:${d.nom}`);
     li.style.setProperty("--c", "var(--disque)");
     i.style.width = "0";
     requestAnimationFrame(() => requestAnimationFrame(() => (i.style.width = `${100 * d.octets / max}%`)));
     return li;
   }));
-  dessinerFichiers(e.fichiers);
 }
 
-function dessinerFichiers(fichiers) {
-  if (!fichiers.length) return $("#fichiers").replaceChildren(el("li", {}, "Aucun fichier de plus de 200 Mo dans vos dossiers."));
-  $("#fichiers").replaceChildren(...fichiers.map((f) => {
+function dessinerFichiers(ul, fichiers, vide, jetables = true) {
+  if (!fichiers.length) return ul.replaceChildren(el("li", {}, vide));
+  ul.replaceChildren(...fichiers.map((f) => {
     const li = el("li", {},
       el("div", {}, el("span", {}, f.nom), el("small", {}, `${f.lieu}, modifié le ${new Date(f.date * 1000).toLocaleDateString("fr-FR")}`)),
       el("b", {}, octets(f.octets)),
       el("div", {},
         el("button", { class: "discret", onclick: () => api().montrer(f.id) }, "Voir"),
-        el("button", { class: "discret", onclick: async () => {
+        ...(jetables ? [el("button", { class: "discret", onclick: async () => {
           if (!await confirmer("Mettre ce fichier à la corbeille ?", `« ${f.nom} » pourra être récupéré tant que la corbeille n'est pas vidée.`, "Mettre à la corbeille")) return;
           const r = await api().mettre_corbeille(f.id);
           dire(r.message);
-          if (r.ok) li.remove();
-        } }, "Corbeille")));
+          if (r.ok) { fichiers.splice(fichiers.indexOf(f), 1); li.remove(); }
+        } }, "Corbeille")] : [])));
     return li;
   }));
 }

@@ -62,6 +62,7 @@ function suivre(dessiner) {
   }
   const lancer = () => { tic(); setInterval(tic, 1000); };
   document.addEventListener("visibilitychange", tic);
-  if (window.pywebview?.api?.mesures) lancer();
-  else window.addEventListener("pywebviewready", lancer, { once: true });
+  // Pas avant que tous les scripts de la page soient lus.
+  const pret = () => (window.pywebview?.api?.mesures ? lancer() : window.addEventListener("pywebviewready", lancer, { once: true }));
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pret, { once: true }); else pret();
 }

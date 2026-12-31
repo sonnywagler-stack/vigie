@@ -19,7 +19,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import AppKit  # noqa: E402
 from PyObjCTools import AppHelper  # noqa: E402
-from vigie import app, barre, maj, mesures, nettoyage  # noqa: E402
+from vigie import app, barre, disques, maj, mesures, nettoyage  # noqa: E402
 
 # Garde les erreurs des pages, invisibles autrement.
 page = app.page
@@ -617,6 +617,73 @@ def caches_montage(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def disque_externe(js):
+    """Une image disque, présentée comme un disque USB : analyse, éjection refusée puis faite."""
+    dossier = tempfile.mkdtemp()
+    image, nom = os.path.join(dossier, "essai.dmg"), "Essai Vigie"
+    volume = os.path.join(disques.VOLUMES, nom)
+    for ligne in (["create", "-size", "300m", "-fs", "APFS", "-volname", nom, image],
+                  ["attach", "-nobrowse", image]):
+        subprocess.run(["hdiutil"] + ligne, check=True, timeout=90)
+    cache = os.path.join(volume, "Film", "CacheClip")
+    for chemin in (os.path.join(cache, "a.dvcc"), os.path.join(volume, "Film", "rush.mov")):
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        with open(chemin, "wb") as f:
+            f.write(os.urandom(40 * 10 ** 6))
+    vrai, gros = disques.interpreter, nettoyage.GROS_FICHIER
+    verifier("une image disque n'est pas un disque externe", disques.lire_fiche(volume), None)
+    disques.interpreter = lambda infos, *a: vrai(
+        dict(infos, BusProtocol="USB", Internal=False), *a)
+    nettoyage.GROS_FICHIER = 20 * 10 ** 6
+    print("montés :", disques.montes())
+    print("fiche :", disques.lire_fiche(volume))
+    v.disques._fiches.clear()
+    ident = attendre(lambda: next((d["id"] for d in v.disques.lister() if d["nom"] == nom), None))
+    verifier("disque vu", bool(ident))
+    js("document.querySelector('#t-stockage').click()")
+    time.sleep(1.5)
+    js("choisirDisque('%s'); document.querySelector('#ex-analyser').click()" % ident)
+    attendre(lambda: v.disques.etat()["etat"] not in ("vide", "en_cours"), 60)
+    e = v.disques.etat()
+    print("analyse :", e)
+    verifier("dossiers et fichiers", ([d["nom"] for d in e.get("dossiers", ())],
+             sorted(f["nom"] for f in e.get("fichiers", ()))), (["Film"], ["a.dvcc", "rush.mov"]))
+    time.sleep(1.5)
+    capture("31-disque-externe")
+    js("window.pywebview.api.choisir_disque('%s', true)" % ident)
+    verifier("disque retenu pour la suite", attendre(lambda: v.prefs["montage"], 5))
+    trouve = v.montage.chercher(v.disques.pour_montage(v.prefs["montage"]))
+    ids = [x["id"] for c in trouve["categories"] for x in c["elements"]
+           if x["lieu"] == nom + "/Film"]
+    verifier("cache trouvé sur le disque", len(ids), 1)
+    print("jeté :", v.montage.jeter(ids))
+    verifier("cache du disque vidé", os.path.isdir(cache) and not os.listdir(cache))
+    verifier("corbeille du disque lue", bool(v.disques.corbeilles()) and all(
+        os.path.isdir(c) for c in v.disques.corbeilles()))
+    lecteur = subprocess.Popen(["tail", "-f", os.path.join(volume, "Film", "rush.mov")],
+                               stdout=subprocess.DEVNULL)
+    time.sleep(1)
+    r = v.disques.ejecter(ident)
+    print("retenu :", r)
+    verifier("éjection refusée, logiciel nommé", (r["ok"], r["court"]), (False, "Utilisé par tail"))
+    lecteur.kill()
+    lecteur.wait()
+    r = {}
+    for _ in range(5):  # macOS peut indexer le disque pendant quelques secondes
+        r = v.disques.ejecter(ident)
+        print("éjecté :", r)
+        if r["ok"]:
+            break
+        time.sleep(4)
+    verifier("disque éjecté", r["ok"] and not os.path.ismount(volume))
+    verifier("retour à ce Mac", attendre(lambda: js("choisi === null"), 10))
+    disques.interpreter, nettoyage.GROS_FICHIER = vrai, gros
+    if os.path.ismount(volume):
+        subprocess.run(["hdiutil", "detach", "-force", volume], timeout=60)
+    shutil.rmtree(dossier)
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -788,6 +855,7 @@ def essai():
     tout_verifier(js)
     fichiers_oublies(js)
     caches_montage(js)
+    disque_externe(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

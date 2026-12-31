@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vigie import (VERSION, applications, bilan, doublons, maj, mesures, nettoyage,  # noqa: E402
-                   montage, oublies, restes)
+                   disques, montage, oublies, restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -995,12 +995,194 @@ class MontageVideo(unittest.TestCase):
             noms = [x["nom"] for c in e.scanner(sauf)["categories"] for x in c["elements"]]
             self.assertEqual(sorted(noms), attendu)
 
+    def test_disque_externe(self):
+        ssd, bloque = (os.path.join(self.tmp, n) for n in ("ssd", "bloque"))
+        for c in ("Film/CacheClip/a", "Film/CacheClip/OptimizedMedia/b", "Film/rush.mov",
+                  "Adobe/Media Cache Files/a.cfa", "Adobe/Media Cache/b", "Divers/Media Cache/c",
+                  "AE/Adobe After Effects Disk Cache - mac.noindex/x", "Users/moi/CacheClip/a",
+                  "Film/Clip.fcpbundle/Jour/Render Files/r"):
+            octets(os.path.join(ssd, c), 100000)
+        self.poser("Movies/CacheClip/a")
+        os.makedirs(os.path.join(bloque, "Backups.backupdb"))
+        self.assertEqual(len(self.trouver()[1]), 1)  # sans choix, seulement ce Mac
+        r = self.m.chercher([("SSD", ssd), ("Sauvegardes", bloque), ("Parti", ssd + "?")])
+        lieux = sorted((e["nom"], e["lieu"]) for c in r["categories"] for e in c["elements"])
+        self.assertEqual(lieux, [
+            ("After Effects, cache disque", "SSD/AE"), ("DaVinci Resolve, OptimizedMedia",
+                                                        "SSD/Film/CacheClip"),
+            ("DaVinci Resolve, cache de rendu", "SSD/Film"),
+            ("DaVinci Resolve, cache de rendu", "~/Movies"),
+            ("Premiere Pro et After Effects, cache média", "SSD/Adobe")])
+        self.assertEqual([x["nom"] for x in r["logiciels"]], ["Clip.fcpbundle"])
+        self.assertEqual((r["refuses"], r["arrete"]), (["Sauvegardes", "Parti"], False))
+        b = self.m.jeter([e["id"] for c in r["categories"] for e in c["elements"]])
+        self.assertEqual((b["nombre"], b["echecs"]), (5, 0))
+        for garde in ("Film/rush.mov", "Divers/Media Cache/c", "Users/moi/CacheClip/a"):
+            self.assertTrue(os.path.exists(os.path.join(ssd, garde)), garde)
+
+    def test_arreter_la_recherche(self):
+        self.poser("Movies/CacheClip/a")
+        with mock.patch.object(montage.externes, "ouvrir", lambda racine: self.m.arreter()):
+            r = self.m.chercher([("SSD", self.maison)])
+        self.assertTrue(r["arrete"])
+        self.assertFalse(self.m.chercher()["arrete"])
+
     def test_lien_symbolique(self):
         self.poser("Documents/rushs/a")
         os.makedirs(os.path.join(self.maison, "Movies"))
         os.symlink(os.path.join(self.maison, "Documents/rushs"),
                    os.path.join(self.maison, "Movies/CacheClip"))
         self.assertEqual(self.trouver()[1], {})
+
+
+class DisquesExternes(unittest.TestCase):
+    USB = {"BusProtocol": "USB", "Internal": False, "RemovableMediaOrExternalDevice": True,
+           "SolidState": True, "FilesystemType": "apfs", "VolumeName": "SSD",
+           "VolumeUUID": "U-1", "ParentWholeDisk": "disk5",
+           "APFSPhysicalStores": [{"APFSPhysicalStore": "disk4s2"}]}
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.ssd = os.path.join(self.tmp, "SSD")
+        os.makedirs(self.ssd)
+        self.montes, self.jetes = [("/dev/disk5s1", self.ssd, False)], []
+        self.infos = {self.ssd: self.USB}
+        for nom, valeur in (
+                ("montes", lambda: self.montes), ("RELIRE", 0),
+                ("lire_fiche", lambda e: disques.interpreter(self.infos[e], e))):
+            m = mock.patch.object(disques, nom, valeur)
+            m.start()
+            self.addCleanup(m.stop)
+        self.d = disques.Disques(lambda c: self.jetes.append(c) or os.unlink(c) or True)
+
+    def attendre(self, condition):
+        for _ in range(300):
+            r = condition()
+            if r:
+                return r
+            time.sleep(0.01)
+        self.fail("rien n'est venu")
+
+    def analyser(self):
+        ident = self.attendre(self.d.lister)[0]["id"]
+        self.assertTrue(self.d.analyser(ident))
+        self.attendre(lambda: self.d.etat()["etat"] != "en_cours")
+        return ident, self.d.etat()
+
+    def test_interpreter(self):
+        f = disques.interpreter(self.USB, "/Volumes/SSD")
+        self.assertEqual((f["nom"], f["physique"], f["lien"], f["ssd"], f["format"], f["uuid"]),
+                         ("SSD", "disk4", "USB", True, "APFS", "U-1"))
+        cle = dict(self.USB, FilesystemType="exfat", ParentWholeDisk="disk6")
+        del cle["APFSPhysicalStores"], cle["SolidState"]
+        f = disques.interpreter(cle, "/Volumes/CLE", {"/Volumes/CLE"})
+        self.assertEqual((f["physique"], f["ssd"], f["format"], f["sauvegarde"]),
+                         ("disk6", False, "ExFAT", True))
+        for a_taire in ({"BusProtocol": "Disk Image"},
+                        {"Internal": True, "RemovableMediaOrExternalDevice": False}):
+            self.assertIsNone(disques.interpreter(dict(self.USB, **a_taire), "/Volumes/X"))
+        vide = disques.interpreter({}, "/Volumes/Sans nom")  # diskutil n'a rien répondu
+        self.assertEqual((vide["nom"], vide["physique"]), ("Sans nom", None))
+
+    def test_lister(self):
+        autre = os.path.join(self.tmp, "Archives")
+        os.makedirs(autre)
+        self.montes.append(("/dev/disk5s2", autre, True))
+        self.infos[autre] = dict(self.USB, VolumeName="Archives", VolumeUUID="U-2")
+        self.attendre(lambda: len(self.d.lister()) == 2)
+        archives, ssd = self.d.fiches(["U-1"])
+        self.assertEqual((archives["nom"], archives["lecture_seule"], archives["voisins"],
+                          archives["montage"]), ("Archives", True, ["SSD"], False))
+        self.assertEqual((ssd["montage"], ssd["voisins"]), (True, ["Archives"]))
+        self.assertNotIn("chemin", ssd)
+        self.assertGreater(ssd["total"], 0)
+        self.assertEqual(self.d.corbeilles(), [])  # rien lu, rien demandé à macOS
+        self.assertEqual(self.d.pour_montage(["U-1", "U-2"]), [("SSD", self.ssd)])
+        self.assertEqual(self.d.corbeilles(),
+                         [os.path.join(self.ssd, ".Trashes", str(os.getuid()))])
+        del self.montes[0]
+        self.assertEqual([d["nom"] for d in self.d.lister()], ["Archives"])
+        self.assertEqual(self.d.corbeilles(), [])
+
+    def test_analyse(self):
+        jetes = os.path.join(".Trashes", str(os.getuid()), "vieux")
+        for chemin, taille in (("Films/a.mov", 900000), ("Films/2024/b.mov", 400000),
+                               ("System/c.dyld", 700000), ("Divers/d", 100000),
+                               (".Spotlight-V100/index", 600000), (jetes, 500000)):
+            octets(os.path.join(self.ssd, chemin), taille)
+        with mock.patch.object(nettoyage, "GROS_FICHIER", 300000):
+            ident, e = self.analyser()
+        self.assertEqual((e["etat"], e["disque"]), ("fini", ident))
+        self.assertEqual([d["nom"] for d in e["dossiers"]],
+                         ["Films", "System", "Corbeille", "Divers"])
+        self.assertEqual([(f["nom"], f["lieu"]) for f in e["fichiers"]],
+                         [("a.mov", "SSD/Films"), ("b.mov", "SSD/Films/2024")])
+        cle = e["fichiers"][0]["id"]
+        self.assertTrue(self.d.jeter(cle)["ok"])
+        self.assertEqual(self.jetes, [os.path.join(self.ssd, "Films/a.mov")])
+        self.assertFalse(self.d.jeter(cle)["ok"])
+        self.d._corbeille = lambda c: False
+        self.assertFalse(self.d.jeter(e["fichiers"][1]["id"])["ok"])
+        self.assertTrue(os.path.exists(os.path.join(self.ssd, "Films/2024/b.mov")))
+
+    def test_sauvegardes_intouchees(self):
+        for nom in ("2026-12-01-101010.previous", "Backups.backupdb", "backup_manifest.plist"):
+            os.makedirs(os.path.join(self.ssd, nom))
+            _, e = self.analyser()
+            self.assertIn("Time Machine", e["message"])
+            os.rmdir(os.path.join(self.ssd, nom))
+        self.assertFalse(disques.contient_des_sauvegardes(["2026-12-01 mariage", "Films"]))
+
+    def test_acces_refuse_et_disque_parti(self):
+        with mock.patch.object(disques.os, "listdir", side_effect=PermissionError):
+            self.assertIn("Réglages Système", self.analyser()[1]["message"])
+        with mock.patch.object(disques, "ouvrir", lambda racine: self.montes.clear()):
+            self.assertIn("débranché", self.analyser()[1]["message"])
+
+    def test_arreter(self):
+        octets(os.path.join(self.ssd, "a/b"), 1000)
+        with mock.patch.object(disques, "ouvrir", lambda racine: self.d.arreter()):
+            self.assertEqual(self.analyser()[1]["etat"], "arrete")
+
+    def test_ejecter(self):
+        ident = self.attendre(self.d.lister)[0]["id"]
+        lances = []
+
+        def lancer(ligne, **_):
+            lances.append(ligne[1:])
+            return mock.Mock(returncode=self.code, stdout=self.sortie.encode())
+        with mock.patch.object(disques.subprocess, "run", lancer):
+            self.code, self.sortie = 1, (
+                "Unmount of disk4 failed: at least one volume could not be unmounted\n"
+                "Unmount was dissented by PID 512 (/Applications/Final Cut Pro.app/Contents/"
+                "MacOS/Final Cut Pro)\nDissenter parent PPID 1 (/sbin/launchd)\n")
+            r = self.d.ejecter(ident)
+            self.assertEqual((r["ok"], r["court"]), (False, "Utilisé par Final Cut Pro"))
+            self.code = 0
+            self.assertTrue(self.d.ejecter(ident)["ok"])
+        self.assertEqual(lances, [["eject", "disk4"]] * 2)  # le vrai disque, jamais « force »
+        self.assertFalse(self.d.ejecter("v999")["ok"])
+
+    def test_expliquer(self):
+        def court(chemin, pid=77):
+            return disques.expliquer("dissented by PID %d (%s)" % (pid, chemin))[0]
+        self.assertEqual(court("/System/Library/x/mds_stores"), "Indexation en cours")
+        self.assertEqual(court("/Applications/Outil (2).app/Contents/MacOS/x"),
+                         "Utilisé par Outil (2)")
+        self.assertEqual(court("/usr/bin/rsync"), "Utilisé par rsync")
+        self.assertEqual(court("/usr/bin/python3", os.getpid()), "Lecture en cours")
+        self.assertEqual(disques.expliquer("Volume failed to eject")[0], "En cours d'utilisation")
+
+    def test_corbeille_du_disque(self):
+        maison, sienne = os.path.join(self.tmp, "moi"), os.path.join(self.ssd, ".Trashes/1")
+        os.makedirs(os.path.join(maison, ".Trash"))
+        octets(os.path.join(sienne, "a"), 100000)
+        e = nettoyage.Entretien(maison, os.path.join(self.tmp, "rien"))
+        self.assertTrue(e.corbeille()["vide"])
+        c = e.corbeille([sienne, os.path.join(self.tmp, "absente")])
+        self.assertFalse(c["vide"])
+        self.assertGreaterEqual(c["octets"], 100000)
 
 
 class RestesDApplications(unittest.TestCase):

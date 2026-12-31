@@ -13,6 +13,7 @@ import webview
 from vigie import VERSION
 from vigie.applications import Applications
 from vigie.bilan import Bilan
+from vigie.disques import Disques
 from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
 from vigie.mesures import VOLUME, Collecteur, Journal
@@ -77,6 +78,7 @@ class Preferences:
             "lundi": True, "semaine": None, "acces": None,
             # Annoncer les nouvelles versions, et la dernière déjà annoncée.
             "versions": True, "annoncee": None,
+            "montage": [],  # disques externes où chercher aussi les caches de montage
             "oublies": 6}  # mois sans servir avant qu'un fichier compte comme oublié
         try:
             with open(self._fichier, encoding="utf-8") as f:
@@ -104,7 +106,8 @@ class Pont:
 
     def mesures(self):
         m = self._v.collecteur.instantane()
-        return m and dict(m, version_prete=self._v.version_prete())
+        return m and dict(m, version_prete=self._v.version_prete(),
+                          externes=self._v.disques.fiches(self._v.prefs["montage"]))
 
     def machine(self):
         return self._v.collecteur.machine()
@@ -117,7 +120,7 @@ class Pont:
         return self._v.entretien.nettoyer([str(i) for i in identifiants])
 
     def corbeille(self):
-        return self._v.entretien.corbeille()
+        return self._v.entretien.corbeille(self._v.disques.corbeilles())
 
     def vider_corbeille(self):
         return self._v.entretien.vider_corbeille()
@@ -154,7 +157,18 @@ class Pont:
         return self._v.oublies.jeter([str(i) for i in identifiants])
 
     def chercher_montage(self):
-        return self._v.montage.chercher()
+        return self._v.montage.chercher(
+            self._v.disques.pour_montage(self._v.prefs["montage"]))
+
+    def arreter_montage(self):
+        self._v.montage.arreter()
+
+    def choisir_disque(self, ident, actif):
+        """Ajoute un disque externe à la recherche des caches de montage, ou l'en retire."""
+        disque = self._v.disques.trouver(str(ident))
+        if disque:
+            autres = [u for u in self._v.prefs["montage"] if u != disque["uuid"]]
+            self._v.prefs["montage"] = autres + [disque["uuid"]] * bool(actif)
 
     def jeter_montage(self, identifiants):
         return self._v.montage.jeter([str(i) for i in identifiants])
@@ -171,11 +185,26 @@ class Pont:
     def etat_analyse(self):
         return self._v.entretien.etat_analyse()
 
+    def analyser_disque(self, ident):
+        return self._v.disques.analyser(str(ident))
+
+    def etat_disque(self):
+        return self._v.disques.etat()
+
+    def arreter_disque(self):
+        self._v.disques.arreter()
+
+    def ejecter(self, ident):
+        return self._v.disques.ejecter(str(ident))
+
     def montrer(self, ident):
-        return self._v.entretien.montrer(str(ident))
+        return self._v.entretien.montrer(str(ident)) or self._v.disques.montrer(str(ident))
 
     def mettre_corbeille(self, ident):
-        return self._v.entretien.mettre_corbeille(str(ident))
+        """Un gros fichier trouvé par l'analyse de ce Mac, ou d'un disque externe."""
+        ident = str(ident)
+        return (self._v.disques.jeter if ident.startswith("x")
+                else self._v.entretien.mettre_corbeille)(ident)
 
     def lister_applications(self):
         self._v.applications.lister()
@@ -267,6 +296,7 @@ class Vigie:
         self.restes = Restes()
         self.oublies = Oublies()
         self.montage = Montage()
+        self.disques = Disques()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:

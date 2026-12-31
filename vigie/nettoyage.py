@@ -254,15 +254,19 @@ class Entretien:
         except OSError:
             return []
 
-    def corbeille(self):
-        chemin = self._dans(".Trash")
-        try:
-            vide = not [n for n in os.listdir(chemin) if n != ".DS_Store"]
-        except PermissionError:
-            return {"lisible": False, "octets": None, "vide": False}
-        except OSError:
-            return {"lisible": True, "octets": 0, "vide": True}
-        return {"lisible": True, "octets": 0 if vide else taille(chemin), "vide": vide}
+    def corbeille(self, ailleurs=()):
+        """`ailleurs` : corbeilles des disques externes, que le Finder vide avec celle du Mac."""
+        octets, lisible, vide = 0, True, True
+        for chemin in [self._dans(".Trash"), *ailleurs]:
+            try:
+                if [n for n in os.listdir(chemin) if n != ".DS_Store"]:
+                    octets, vide = octets + taille(chemin), False
+            except PermissionError:
+                lisible = False
+            except OSError:
+                pass
+        return {"lisible": lisible, "octets": octets if lisible else None,
+                "vide": lisible and vide}
 
     def _anciens(self, chemin):
         """Fichiers journaux non modifiés depuis 7 jours."""

@@ -575,8 +575,6 @@ class Collecteur:
         if cle == "batterie":
             return {"accessoires": self._periodique("accessoires", 60, self._accessoires),
                     "sante": (self.machine() or {}).get("sante_batterie")}
-        if cle == "disque":
-            return {"volumes": self._periodique("volumes", 10, self._volumes)}
         if cle == "net":
             return dict(self._periodique("liaison", 15, self._liaison),
                         applications=self._periodique("trafic", 2.5, self._trafic_par_application))
@@ -586,22 +584,6 @@ class Collecteur:
     def _accessoires():
         return lire_accessoires(commande(
             "system_profiler", "-json", "SPBluetoothDataType", delai=20)) if MAC else []
-
-    @staticmethod
-    def _volumes():
-        """Disques externes. Les images disque en lecture seule n'intéressent personne."""
-        trouves = []
-        for p in psutil.disk_partitions():
-            if not p.mountpoint.startswith("/Volumes/") or "ro" in p.opts.split(","):
-                continue
-            try:
-                s = os.statvfs(p.mountpoint)
-            except OSError:
-                continue
-            trouves.append({"nom": os.path.basename(p.mountpoint),
-                            "disponible": s.f_bavail * s.f_frsize,
-                            "total": s.f_blocks * s.f_frsize})
-        return sorted(trouves, key=lambda v: -v["total"])
 
     @staticmethod
     def _liaison():

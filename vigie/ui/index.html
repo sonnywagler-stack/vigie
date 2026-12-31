@@ -67,14 +67,22 @@
   </section>
 
   <section class="page" id="stockage" role="tabpanel" aria-labelledby="t-stockage" hidden>
-    <div class="titre"><div><h2 class="grand" id="st-titre">Stockage</h2><p id="st-detail"></p></div><button class="principal" id="analyser">Analyser le stockage</button></div>
-    <p id="st-note">L'analyse mesure vos dossiers et repère les fichiers de plus de 200 Mo. macOS vous demandera l'accès au Bureau, aux Documents et aux Téléchargements. Rien n'est envoyé hors de ce Mac.</p>
-    <div id="st-resultat" hidden>
+    <div class="titre"><div><h2 class="grand" id="st-titre">Stockage</h2><p id="st-detail"></p></div><button class="principal pour-mac" id="analyser">Analyser le stockage</button><button class="principal pour-externe" id="ex-analyser" hidden>Analyser ce disque</button></div>
+    <div class="filtres" id="st-disques" hidden><div class="choix" role="group" aria-label="Disque à montrer"></div><button class="discret pour-externe" id="ex-ejecter" hidden>Éjecter</button></div>
+    <p class="pour-mac" id="st-note">L'analyse mesure vos dossiers et repère les fichiers de plus de 200 Mo. macOS vous demandera l'accès au Bureau, aux Documents et aux Téléchargements. Rien n'est envoyé hors de ce Mac.</p>
+    <div class="pour-mac"><div class="resultat" id="st-resultat" hidden>
       <h2>Par emplacement</h2>
       <ul class="lieux" id="lieux"></ul>
       <h2>Fichiers volumineux</h2>
       <ul class="fichiers" id="fichiers"></ul>
-    </div>
+    </div></div>
+    <p class="pour-externe" id="ex-note" hidden></p>
+    <div class="pour-externe" hidden><div class="resultat" id="ex-resultat" hidden>
+      <h2>Par emplacement</h2>
+      <ul class="lieux" id="ex-lieux"></ul>
+      <h2>Fichiers volumineux</h2>
+      <ul class="fichiers" id="ex-fichiers"></ul>
+    </div></div>
   </section>
 
   <section class="page" id="applications" role="tabpanel" aria-labelledby="t-applications" hidden>
@@ -93,6 +101,7 @@
       <div class="choix" id="net-mode" role="group" aria-label="Que chercher"><button data-mode="tout">Tout</button><button data-mode="caches">Caches</button><button data-mode="montage">Montage</button><button data-mode="doublons">Doublons</button><button data-mode="restes">Restes</button><button data-mode="oublies">Oubliés</button></div>
       <button class="discret" id="net-relire" hidden>Actualiser</button>
     </div>
+    <div id="net-ou" hidden><p>Chercher aussi sur</p><div></div></div>
     <div id="tout"></div>
     <div id="categories" hidden></div>
     <div id="montage" hidden></div>
@@ -121,5 +130,6 @@
 <script src="commun.js"></script>
 <script src="liquide.js"></script>
 <script src="principal.js"></script>
+<script src="disques.js"></script>
 <script src="nettoyage.js"></script>
 </html>

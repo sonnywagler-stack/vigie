@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.11",
+    "points": [
+      "L'onglet Stockage montre vos disques externes : place libre, dossiers les plus lourds et fichiers de plus de 200 Mo.",
+      "Éjectez un disque depuis Vigie ou son panneau. S'il est retenu, Vigie vous dit par quel logiciel.",
+      "Nettoyage peut chercher les caches de montage vidéo sur les disques externes de votre choix.",
+      "Un disque Time Machine est affiché, mais jamais fouillé."
+    ]
+  },
+  {
     "version": "1.10",
     "points": [
       "Nettoyage trouve les caches de montage vidéo : DaVinci Resolve, Premiere Pro et After Effects.",
