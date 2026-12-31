@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vigie import (VERSION, applications, bilan, doublons, maj, mesures, nettoyage,  # noqa: E402
-                   oublies, restes)
+                   montage, oublies, restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -866,6 +866,141 @@ class FichiersOublies(unittest.TestCase):
         with mock.patch.object(oublies, "LISTE", 2):
             r = self.o.trier(6)
             self.assertEqual((self.trouver()["fichiers"], r["autres"]), (["4.mov", "3.mov"], 3))
+
+
+class MontageVideo(unittest.TestCase):
+    ADOBE = "Library/Application Support/Adobe/Common/"
+    DISQUE = "Library/Caches/Adobe/After Effects/25.0/Adobe After Effects Disk Cache - mac.noindex"
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.maison, self.jetes, self.ouvertes = os.path.join(self.tmp, "moi"), [], set()
+        self.avance = 400  # jours d'avance de l'horloge de Vigie sur les fichiers créés ici
+        self.m = montage.Montage(self.maison, self.corbeille,
+                                 lambda: time.time() + self.avance * 86400)
+        for nom, valeur in (("MINI", 50000), ("applications_ouvertes", lambda: self.ouvertes)):
+            m = mock.patch.object(montage, nom, valeur)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def corbeille(self, chemin):
+        os.rename(chemin, os.path.join(self.tmp, "jete%d" % len(self.jetes)))
+        self.jetes.append(os.path.relpath(chemin, self.maison))
+        return True
+
+    def poser(self, *chemins, taille=100000):
+        for c in chemins:
+            octets(os.path.join(self.maison, c), taille)
+
+    def existe(self, chemin):
+        return os.path.exists(os.path.join(self.maison, chemin))
+
+    def trouver(self):
+        r = self.m.chercher()
+        return r, {e["nom"]: e for c in r["categories"] for e in c["elements"]}
+
+    def test_trouve_les_caches_connus(self):
+        self.poser(self.ADOBE + "Media Cache Files/a.cfa", self.ADOBE + "Peak Files/a.pek",
+                   self.ADOBE + "Motion Graphics Templates/x.mogrt", self.DISQUE + "/x",
+                   "Library/Caches/Adobe/After Effects/25.0/autre/x",
+                   "Movies/CacheClip/projet/a.dvcc", "Movies/CacheClip/OptimizedMedia/b",
+                   "Movies/ProxyMedia/c.mov", "Movies/.gallery/d.dpx", "Movies/rush.mov",
+                   "Projets/Clip/Adobe Premiere Pro Video Previews/clip.PRV/e.mpeg",
+                   "Projets/Clip/Adobe Premiere Pro Audio Previews/clip.PRV/e.cfa",
+                   "Projets/Clip/Adobe Premiere Pro Auto-Save/clip.prproj",
+                   "Projets/Clip/Adobe Premiere Pro Captured Audio/voix.wav")
+        r, e = self.trouver()
+        rendus, proxys = ([x["nom"] for x in c["elements"]] for c in r["categories"])
+        self.assertEqual(sorted(rendus), [
+            "After Effects, cache disque", "DaVinci Resolve, cache de rendu",
+            "Premiere Pro et After Effects, cache média", "Premiere Pro, aperçus de « Clip »"])
+        self.assertEqual(sorted(proxys),
+                         ["DaVinci Resolve, OptimizedMedia", "DaVinci Resolve, ProxyMedia"])
+        self.assertEqual([c["precoche"] for c in r["categories"]], [True, False])
+        self.assertTrue(all(x["coche"] for x in e.values()))
+        self.assertGreater(e["Premiere Pro et After Effects, cache média"]["octets"], 200000)
+        self.assertEqual((r["ignores"], r["logiciels"]), ([], []))
+        bilan = self.m.jeter([x["id"] for x in e.values()])
+        self.assertEqual((bilan["nombre"], bilan["echecs"]), (6, 0))
+        for garde in ("Movies/.gallery/d.dpx", "Movies/rush.mov",
+                      "Projets/Clip/Adobe Premiere Pro Auto-Save/clip.prproj",
+                      "Projets/Clip/Adobe Premiere Pro Captured Audio/voix.wav",
+                      self.ADOBE + "Motion Graphics Templates/x.mogrt",
+                      "Library/Caches/Adobe/After Effects/25.0/autre/x"):
+            self.assertTrue(self.existe(garde), garde)
+        for vide in (self.ADOBE + "Media Cache Files", "Movies/CacheClip", self.DISQUE):
+            self.assertTrue(self.existe(vide), vide)
+        self.assertEqual(self.trouver()[1], {})
+
+    def test_projets_ranges_par_premiere(self):
+        dossier = "Documents/Adobe/Premiere Pro/25.0/"
+        self.poser(dossier + "Adobe Premiere Pro Video Previews/clip.PRV/a.mpeg",
+                   dossier + "clip.prproj")
+        _, e = self.trouver()
+        self.assertEqual(list(e), ["Premiere Pro, aperçus de « 25.0 »"])
+        self.assertEqual(self.m.jeter([x["id"] for x in e.values()])["nombre"], 1)
+        self.assertEqual(self.jetes, [dossier + "Adobe Premiere Pro Video Previews"])
+        self.assertTrue(self.existe(dossier + "clip.prproj"))
+
+    def test_garder_les_medias_optimises(self):
+        self.poser("Movies/.CacheClip/projet/a.dvcc", "Movies/.CacheClip/OptimizedMedia/b")
+        _, e = self.trouver()
+        self.assertEqual(self.m.jeter([e["DaVinci Resolve, cache de rendu"]["id"]])["nombre"], 1)
+        self.assertEqual(self.jetes, ["Movies/.CacheClip/projet"])
+        self.assertTrue(self.existe("Movies/.CacheClip/OptimizedMedia/b"))
+
+    def test_logiciel_ouvert(self):
+        self.poser("Movies/CacheClip/a", self.ADOBE + "Media Cache Files/a")
+        self.ouvertes = {"com.adobe.acc.adobecreativecloud", "adobe", "creative cloud"}
+        _, e = self.trouver()
+        self.assertEqual(len(e), 2)  # l'assistant Creative Cloud ne compte pas
+        self.ouvertes = {"com.blackmagic-design.davinciresolve", "com.adobe.premierepro.25"}
+        bilan = self.m.jeter([x["id"] for x in e.values()])
+        self.assertEqual((bilan["nombre"], bilan["echecs"], self.jetes), (0, 2, []))
+        r, e = self.trouver()
+        self.assertEqual((e, r["ignores"]), ({}, ["Adobe", "DaVinci Resolve"]))
+
+    def test_servi_recemment_n_est_pas_coche(self):
+        self.poser("Movies/CacheClip/a")
+        self.avance = 5
+        self.assertFalse(self.trouver()[1]["DaVinci Resolve, cache de rendu"]["coche"])
+
+    def test_bibliotheques_seulement_mesurees(self):
+        self.poser("Movies/Clip.fcpbundle/Jour 1/Render Files/High Quality Media/a.mov",
+                   "Movies/Clip.fcpbundle/Jour 1/Transcoded Media/Proxy Media/b.mov",
+                   "Movies/Clip.fcpbundle/Jour 1/Original Media/c.mov",
+                   "Movies/Vide.fcpbundle/Jour 1/Original Media/c.mov",
+                   "Movies/iMovie.imovielibrary/Film/Render Files/d.mov",
+                   "Movies/CapCut/User Data/Cache/effect/e",
+                   "Movies/CapCut/User Data/Projects/com.lveditor.draft/f")
+        r, e = self.trouver()
+        self.assertEqual(e, {})
+        self.assertEqual({x["nom"]: (x["logiciel"], round(x["octets"], -5))
+                          for x in r["logiciels"]}, {
+            "Clip.fcpbundle": ("Final Cut Pro", 200000),
+            "iMovie.imovielibrary": ("iMovie", 100000), "CapCut, cache": ("CapCut", 100000)})
+        idents = [x["id"] for x in r["logiciels"]]
+        self.assertEqual(self.m.jeter(idents + ["m999", "../x"]),
+                         {"octets": 0, "nombre": 0, "echecs": 0})
+        self.assertEqual(self.jetes, [])
+
+    def test_ni_double_ni_oublie_ni_cache_ordinaire(self):
+        self.poser("Movies/CacheClip/a", self.DISQUE + "/x", "Library/Caches/Autre/x",
+                   "Projets/Adobe Premiere Pro Video Previews/b")
+        self.assertEqual([c for c, _ in doublons.personnels(self.maison)], [])
+        self.trouver()
+        e = nettoyage.Entretien(self.maison, os.path.join(self.tmp, "rien"))
+        for sauf, attendu in ((), ["Adobe", "Autre"]), (self.m.chemins(), ["Autre"]):
+            noms = [x["nom"] for c in e.scanner(sauf)["categories"] for x in c["elements"]]
+            self.assertEqual(sorted(noms), attendu)
+
+    def test_lien_symbolique(self):
+        self.poser("Documents/rushs/a")
+        os.makedirs(os.path.join(self.maison, "Movies"))
+        os.symlink(os.path.join(self.maison, "Documents/rushs"),
+                   os.path.join(self.maison, "Movies/CacheClip"))
+        self.assertEqual(self.trouver()[1], {})
 
 
 class RestesDApplications(unittest.TestCase):

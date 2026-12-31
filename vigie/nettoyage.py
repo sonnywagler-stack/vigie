@@ -193,14 +193,18 @@ class Entretien:
     # --- Nettoyage --------------------------------------------------------
 
     def scanner(self, sauf=()):
-        """Cherche ce qui peut être supprimé sans perte, hors des chemins de `sauf`."""
+        """Cherche ce qui peut être supprimé sans perte.
+
+        Un dossier de `sauf`, ou qui en contient un, est proposé par une autre recherche.
+        """
+        ailleurs = tuple(c + os.sep for c in sauf)
         ouvertes = applications_ouvertes()
         cibles, categories = {}, []
 
         def ajouter(cle, titre, detail, elements, precoche=True):
             liste = []
             for nom, chemin, genre in elements:
-                if chemin in sauf:
+                if any(c.startswith(chemin + os.sep) for c in ailleurs):
                     continue
                 octets = self._taille_cible(chemin, genre)
                 if octets < 100 * 1000:

@@ -150,6 +150,9 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .elements span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .elements small { display: block; font-size: 12px; color: var(--encre2); overflow: hidden; text-overflow: ellipsis; }
 .voir { padding: 5px 12px; font-size: 12px; }
+.elements.conseils small { white-space: normal; }
+.elements.conseils li { padding: 5px 0; }
+.elements.conseils b { margin: 0 5px; }
 .doublon { transition: background .15s; }
 .carte h2 { transition: color .15s; }
 .carte.vise h2 { color: var(--net); }
@@ -209,4 +212,4 @@ dialog div button:first-child { padding: 10px 18px; border-radius: 99px; backgro
 /* Secours sans carte graphique : mêmes niveaux, sans vagues. */
 .sans-gl .bac { background: linear-gradient(0deg, var(--c1), var(--c2)) bottom / 100% var(--niveau, 0%) no-repeat rgb(255 255 255 / .07); transition: background-size .8s; }
 
-@media (max-width: 980px) { nav button { padding: 7px 12px; } .outils { gap: 14px; } .bac.ouvert .chiffre { font-size: 58px; font-stretch: 105%; } .cles em { display: none; } #temps.passe em { display: inline; } }
+@media (max-width: 980px) { nav button { padding: 7px 12px; } #net-mode button { padding: 7px 9px; } .outils { gap: 14px; } .bac.ouvert .chiffre { font-size: 58px; font-stretch: 105%; } .cles em { display: none; } #temps.passe em { display: inline; } }

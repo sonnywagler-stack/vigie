@@ -579,6 +579,44 @@ def fichiers_oublies(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def caches_montage(js):
+    """De faux caches de montage : leurs dossiers doivent renaître vides, les rushes rester."""
+    maison = os.path.expanduser("~")
+    film = os.path.join(maison, "Movies", "Essai montage")
+    cache = os.path.join(film, "CacheClip")
+    rush, proxy = os.path.join(film, "rush.mov"), os.path.join(film, "ProxyMedia", "p.mov")
+    biblio = os.path.join(film, "Essai.fcpbundle", "Jour 1", "Render Files", "r.mov")
+    for chemin in (os.path.join(cache, "projet", "a.dvcc"), rush, proxy, biblio):
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        with open(chemin, "wb") as f:
+            f.write(os.urandom(20 * 10 ** 6))
+    trouve = v.montage.chercher()
+    e = {x["lieu"]: x for c in trouve["categories"] for x in c["elements"]
+         if "Essai montage" in x["lieu"]}
+    print("montage :", trouve)
+    verifier("cache et proxy trouvés", len([x for c in trouve["categories"]
+             for x in c["elements"] if "Essai montage" in x["lieu"]]), 2)
+    verifier("un cache tout neuf n'est pas coché", any(x["coche"] for x in e.values()), False)
+    verifier("bibliothèque mesurée", [x["nom"] for x in trouve["logiciels"]
+             if x["nom"] == "Essai.fcpbundle"], ["Essai.fcpbundle"])
+    v.montage._horloge = lambda: time.time() + 400 * 86400
+    jeter = cocher_et_jeter(js, "montage")
+    js("casesDe('montage').forEach(c => { const notre = c.closest('li').innerText"
+       ".includes('Essai montage') && c.closest('li').innerText.includes('cache de rendu');"
+       " if (c.checked !== notre) c.click(); })")
+    time.sleep(1)
+    capture("29-montage")
+    jeter("30-montage-confirmer")
+    verifier("cache vidé, dossier recréé", attendre(
+        lambda: os.path.isdir(cache) and not os.listdir(cache), 15))
+    verifier("rush et proxy restent", os.path.exists(rush) and os.path.exists(proxy))
+    time.sleep(1.5)
+    print("message :", js("document.querySelector('#message').textContent"))
+    v.montage._horloge = time.time
+    shutil.rmtree(film)
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -749,6 +787,7 @@ def essai():
     doublons_et_restes(js)
     tout_verifier(js)
     fichiers_oublies(js)
+    caches_montage(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

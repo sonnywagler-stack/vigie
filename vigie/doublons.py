@@ -31,7 +31,10 @@ GROUPES = 200  # au-delà, la liste ne se lit plus : les plus lourds d'abord
 
 IGNORES = {"node_modules", "site-packages", "venv", "pods", "deriveddata", "__pycache__",
            "capcut", "jianyingpro", "adobe", "audio music apps", "ableton",
-           "media.localized", "itunes media"}  # fichiers suivis un à un par Musique et TV
+           "media.localized", "itunes media",  # fichiers suivis un à un par Musique et TV
+           # Caches de montage : ils se trient dans leur propre recherche.
+           "cacheclip", "proxymedia", "adobe premiere pro video previews",
+           "adobe premiere pro audio previews"}
 # Un dossier qui contient l'un d'eux est un projet ou un outil : tout y est à sa place.
 PROJET = {".git", ".svn", ".hg", "pyvenv.cfg", "conda-meta", "package.json", "Cargo.toml",
           "go.mod"}
@@ -77,11 +80,12 @@ def _est_paquet(chemin, nom):
     return bool(NSWorkspace.sharedWorkspace().isFilePackageAtPath_(chemin))
 
 
-def personnels(maison, continuer=lambda: None):
+def personnels(maison, continuer=lambda: None, entiers=frozenset()):
     """Parcourt les fichiers rangés par la personne, sans suivre aucun lien.
 
     Donne (chemin, infos) pour chaque fichier et chaque paquet, sans entrer dans ces
-    derniers, et (dossier, None) pour un dossier illisible.
+    derniers, et (dossier, None) pour un dossier illisible. Les dossiers dont le nom, en
+    minuscules, est dans `entiers` sont donnés comme des paquets, même cachés ou ignorés.
     """
     appareil = os.stat(maison).st_dev
     pile = [maison]
@@ -98,7 +102,8 @@ def personnels(maison, continuer=lambda: None):
         if not racine and any(e.name in PROJET for e in entrees):
             continue
         for e in entrees:
-            if e.name.startswith(".") or e.name.lower() in IGNORES:
+            voulu = e.name.lower() in entiers
+            if not voulu and (e.name.startswith(".") or e.name.lower() in IGNORES):
                 continue
             if racine and e.name in ("Library", "Applications"):
                 continue
@@ -109,7 +114,7 @@ def personnels(maison, continuer=lambda: None):
             if getattr(infos, "st_flags", 0) & SF_DATALESS or infos.st_dev != appareil:
                 continue
             if stat.S_ISDIR(infos.st_mode):
-                if _est_paquet(e.path, e.name):
+                if voulu or _est_paquet(e.path, e.name):
                     yield e.path, infos
                 else:
                     pile.append(e.path)

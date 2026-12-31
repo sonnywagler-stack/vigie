@@ -50,10 +50,15 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
 - **Applications** : la place de chacune et sa dernière ouverture. Désinstaller met
   l'application à la corbeille, avec ses caches et réglages. Ses données ne partent
   que si vous les cochez, et rien n'est effacé avant de vider la corbeille.
-- **Nettoyage** : **Tout vérifier** lance les quatre recherches d'un coup, puis un seul
+- **Nettoyage** : **Tout vérifier** lance les cinq recherches d'un coup, puis un seul
   accord nettoie ce qui est coché. Rien ne part sans confirmation.
   - **Caches** : caches, vieux journaux et corbeille. La suppression est définitive,
     et vos documents ne sont jamais proposés.
+  - **Montage** : caches et rendus de DaVinci Resolve, Premiere Pro et After Effects, à
+    leurs emplacements habituels sur ce Mac. Ils vont à la corbeille, logiciel fermé, et
+    ceux qui n'ont pas servi depuis 30 jours sont cochés d'avance ; les proxys et médias
+    optimisés, jamais. Pour Final Cut Pro, iMovie et CapCut, Vigie mesure la place prise
+    et indique où la libérer dans le logiciel.
   - **Doublons** : fichiers de plus de 1 Mo au contenu strictement identique, comparé
     en entier. Les copies choisies vont à la corbeille et un exemplaire reste toujours
     en place. Les projets de code, les photothèques et les dossiers que gère une

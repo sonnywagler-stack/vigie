@@ -16,6 +16,7 @@ from vigie.bilan import Bilan
 from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
 from vigie.mesures import VOLUME, Collecteur, Journal
+from vigie.montage import Montage
 from vigie.nettoyage import Entretien, relever_en_arriere_plan
 from vigie.oublies import MOIS, Oublies
 from vigie.restes import Restes
@@ -108,9 +109,9 @@ class Pont:
     def machine(self):
         return self._v.collecteur.machine()
 
-    def scanner(self, sans_restes=False):
-        """`sans_restes` : ne pas compter deux fois les caches des applications disparues."""
-        return self._v.entretien.scanner(self._v.restes.chemins() if sans_restes else ())
+    def scanner(self):
+        """Hors de ce que les autres recherches proposent déjà, pour ne rien compter deux fois."""
+        return self._v.entretien.scanner(self._v.restes.chemins() | self._v.montage.chemins())
 
     def nettoyer(self, identifiants):
         return self._v.entretien.nettoyer([str(i) for i in identifiants])
@@ -152,10 +153,16 @@ class Pont:
     def jeter_oublies(self, identifiants):
         return self._v.oublies.jeter([str(i) for i in identifiants])
 
+    def chercher_montage(self):
+        return self._v.montage.chercher()
+
+    def jeter_montage(self, identifiants):
+        return self._v.montage.jeter([str(i) for i in identifiants])
+
     def montrer_element(self, ident):
         """Montre dans le Finder un élément de l'onglet Nettoyage."""
         return any(x.montrer(str(ident)) for x in (
-            self._v.doublons, self._v.restes, self._v.oublies))
+            self._v.doublons, self._v.restes, self._v.oublies, self._v.montage))
 
     def analyser(self):
         m = self._v.collecteur.instantane()
@@ -259,6 +266,7 @@ class Vigie:
         self.doublons = Doublons()
         self.restes = Restes()
         self.oublies = Oublies()
+        self.montage = Montage()
         self.maj = MiseAJour(DONNEES)
         self._version_precedente = self.prefs["version"]
         if self._version_precedente != VERSION:
