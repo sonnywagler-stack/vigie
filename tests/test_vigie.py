@@ -896,6 +896,48 @@ class MiseAJour(unittest.TestCase):
         with mock.patch.object(maj, "ARCHIVE", "http://127.0.0.1:1/a"):
             self.assertIn("joindre GitHub", self.maj.lancer()["message"])
 
+    def chercher(self, contenu):
+        """Publie une liste de nouveautés et renvoie (réponse, numéros à installer)."""
+        fichier = os.path.join(self.tmp, "n.json")
+        with open(fichier, "w", encoding="utf-8") as f:
+            f.write(contenu if isinstance(contenu, str) else json.dumps(contenu))
+        with mock.patch.object(maj, "NOUVEAUTES", "file://" + fichier):
+            return self.maj.chercher(), [n["version"] for n in self.maj.publiees]
+
+    def test_nouvelles_versions(self):
+        n = [{"version": v, "points": ["Texte."]} for v in ("0.9", VERSION, "99.2", "99.10")]
+        self.assertEqual(self.chercher(n), (True, ["99.10", "99.2"]))
+        self.assertEqual(self.chercher(n[:2]), (True, []))
+
+    def test_liste_illisible(self):
+        self.chercher([{"version": "99.0", "points": ["a"]}])
+        for texte in ("", "<html>", "{}", "[]", "[" * 100000, '[1, {"version": "x"}]'):
+            self.assertEqual(self.chercher(texte), (False, ["99.0"]), texte[:20])
+        with mock.patch.object(maj, "NOUVEAUTES", "http://127.0.0.1:1/a"):
+            self.assertFalse(self.maj.chercher())
+
+    def test_liste_deformee(self):
+        lue = maj.nouveautes(json.dumps([
+            {"version": "99.0", "points": ["a" * 5000, 3, "  ", None, " b "] + ["c"] * 50},
+            {"version": 99.1, "points": ["a"]}, {"version": "99.2; rm", "points": []},
+            {"version": "99.3", "points": "a"}, None]))
+        self.assertEqual([n["version"] for n in lue], ["99.0"])
+        self.assertEqual((len(lue[0]["points"][0]), lue[0]["points"][1]), (300, "b"))
+        self.assertLessEqual(len(lue[0]["points"]), 8)
+
+    def test_nouveautes_de_cette_version(self):
+        with open(os.path.join(os.path.dirname(maj.__file__), "nouveautes.json"),
+                  encoding="utf-8") as f:
+            liste = json.load(f)
+        self.assertEqual(liste[0]["version"], VERSION)  # à décrire avant de publier
+        self.assertEqual(liste, maj.nouveautes(json.dumps(liste)))
+        self.assertEqual(maj.nouveautes_installees(), liste[0]["points"][0])
+
+    def test_deja_a_jour_retire_l_annonce(self):
+        self.chercher([{"version": "99.0", "points": ["a"]}])
+        self.essayer(VERSION)
+        self.assertEqual(self.maj.publiees, [])
+
     def test_depot_prive(self):
         class Refus(BaseHTTPRequestHandler):
             def do_GET(self):

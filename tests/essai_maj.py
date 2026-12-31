@@ -1,9 +1,11 @@
 """Essai du bouton « Mettre à jour » sur un vrai Mac, avec l'app installée.
 
-Une première mise à jour échoue exprès, l'app doit rester intacte. La seconde
-réussit, l'app doit se relancer seule dans la nouvelle version.
+Une première mise à jour échoue exprès, l'app doit rester intacte. La seconde est
+annoncée par la liste des nouveautés : l'app doit la proposer, l'installer, puis se
+relancer seule dans la nouvelle version.
 """
 
+import json
 import os
 import re
 import shutil
@@ -24,11 +26,23 @@ LANCEUR = '''
 import json, threading, time
 from vigie import app, maj
 maj.ARCHIVE = "file://%(archive)s"
+maj.NOUVEAUTES = "file://%(liste)s"
 origine = app.Vigie.lancer
 
 def cliquer(v):
     time.sleep(6)
-    v.principale.evaluate_js("document.querySelector('#maj').click()")
+    js = v.principale.evaluate_js
+    if %(annoncee)s:
+        v._version_apres = 0
+        while not js("prete"):
+            time.sleep(0.3)
+        open("%(message)s", "w").write(js("document.querySelector('#maj').textContent"))
+        js("document.querySelector('#maj').click()")
+        while not js("nouveautes.open"):
+            time.sleep(0.3)
+        js("document.querySelector('#nouveautes .principal').click()")
+        return
+    js("document.querySelector('#maj').click()")
     while True:
         texte = v.principale.evaluate_js("document.querySelector('#message').textContent")
         if texte and "icône" not in texte:  # l'avis d'icône cachée peut passer avant
@@ -75,7 +89,7 @@ def signature():
     return re.search(r"CDHash=(\w+)", r).group(1)
 
 
-def essai(version, exigences=None):
+def essai(version, exigences=None, annoncee=False):
     """Publie une version, ouvre l'app installée et clique sur le bouton."""
     source = os.path.join(TMP, version, "depot")
     shutil.copytree(DEPOT, source, ignore=shutil.ignore_patterns(".git", "__pycache__"))
@@ -85,10 +99,15 @@ def essai(version, exigences=None):
         with open(source + "/requirements.txt", "w") as f:
             f.write(exigences)
     archive, message = os.path.join(TMP, version + ".tar.gz"), os.path.join(TMP, version + ".txt")
+    liste = os.path.join(TMP, version + ".json")
+    if annoncee:
+        with open(liste, "w") as f:
+            json.dump([{"version": version, "points": ["Un changement."]}], f)
     with tarfile.open(archive, "w:gz") as t:
         t.add(source, "depot")
     with open(DONNEES + "/app/lancer.py", "w") as f:
-        f.write(LANCEUR % {"archive": archive, "message": message})
+        f.write(LANCEUR % {"archive": archive, "message": message, "liste": liste,
+                           "annoncee": annoncee})
     subprocess.run(["open", APP], check=True)
     premier = attendre(pid, 15)
     return premier, message
@@ -107,10 +126,12 @@ attendre(lambda: not pid(), 10)
 
 venv = os.stat(DONNEES + "/venv").st_ino
 debut = time.time()
-ancien, message = essai("99.2")
+ancien, message = essai("99.2", annoncee=True)
 nouveau = attendre(lambda: pid() not in ("", ancien) and pid(), 60)
 verifier("app relancée seule", bool(nouveau), "%s puis %s, en %d s" % (
     ancien, nouveau, time.time() - debut))
+recu = os.path.exists(message) and open(message).read()
+verifier("annoncée par le bouton", recu == "Installer la 99.2", recu)
 verifier("nouvelle version installée", version_installee() == "99.2", version_installee())
 verifier("composants conservés", os.stat(DONNEES + "/venv").st_ino == venv)
 verifier("signature inchangée", signature() == empreinte)

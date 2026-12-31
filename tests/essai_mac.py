@@ -11,6 +11,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -18,7 +19,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import AppKit  # noqa: E402
 from PyObjCTools import AppHelper  # noqa: E402
-from vigie import app, barre, mesures, nettoyage  # noqa: E402
+from vigie import app, barre, maj, mesures, nettoyage  # noqa: E402
 
 # Garde les erreurs des pages, invisibles autrement.
 page = app.page
@@ -330,13 +331,57 @@ def bilan_semaine(js, bouton):
     print("clavier ou souris récents :", barre.present())
     barre.present = lambda: True
     v.bilan.annonce = lambda: ("Votre semaine en bref", "12 Go de plus sur le disque, python en tête.")
-    v.prefs["semaine"], b._lundi_apres = "2000-01", 0
+    v.prefs["semaine"], b._annonce_apres = "2000-01", 0
     verifier("bulle du lundi", attendre(b.bulle.ouverte, 8))
     verifier("une seule fois", v.prefs["semaine"], v.bilan.semaine())
     time.sleep(0.6)
     capture("17-lundi")
     AppHelper.callAfter(lambda: b.bulle.n.contentView().hitTest_((20, 20)) and b.bulle._cliquee("bilan"))
     verifier("la bulle ouvre le bilan", attendre(lambda: js("vue") == "bilan", 8))
+
+
+def annonce_de_version(js):
+    """Une version est publiée : bulle, bouton, menu, puis ce qu'elle change."""
+    b, present, adresse = v._barre, barre.present, maj.NOUVEAUTES
+    AppHelper.callAfter(b.panneau.fermer)
+    verifier("panneau fermé", attendre(lambda: not b.panneau.ouvert(), 5))
+    barre.present = lambda: True
+    print("vraie adresse :", v.maj.chercher(), [n["version"] for n in v.maj.publiees])
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump([{"version": "99.1", "points": ["Un premier changement.", "Un second."]}], f)
+    maj.NOUVEAUTES = "file://" + f.name
+    v.regler("versions", True)  # comme en réactivant le réglage : lu tout de suite
+    bouton = lambda: js("document.querySelector('#maj').textContent")  # noqa: E731
+    verifier("bouton coloré", attendre(lambda: bouton() == "Installer la 99.1", 10))
+    b._annonce_apres = 0
+    verifier("bulle de la version", attendre(b.bulle.ouverte, 8))
+    verifier("annoncée une fois", (v.prefs["annoncee"], v.annonce_version()), ("99.1", None))
+    time.sleep(0.6)
+    capture("21-bulle-version")
+    AppHelper.callAfter(b.cocher)
+    attendre(lambda: not b.nouvelle.isHidden(), 5)
+    verifier("ligne du menu", b.nouvelle.title(), "Installer Vigie 99.1…")
+    AppHelper.callAfter(b.bulle._cliquee, "version")
+    ouverte = "document.querySelector('#nouveautes').open"
+    verifier("la bulle montre ce qui change", attendre(lambda: js(ouverte), 8))
+    verifier("deux points", js("document.querySelectorAll('#nouveautes li').length"), 2)
+    time.sleep(0.6)
+    capture("22-nouveautes")
+    js("document.querySelector('#nouveautes button').click()")
+    verifier("plus tard ferme", js(ouverte), False)
+    AppHelper.callAfter(b.deplier)
+    verifier("flèche dans le panneau", attendre(
+        lambda: v.widget.evaluate_js("!document.querySelector('#nouvelle').hidden"), 8))
+    time.sleep(1)
+    capture("23-panneau-version")
+    AppHelper.callAfter(b.panneau.fermer)
+    v.regler("versions", False)
+    verifier("réglage coupé, plus d'annonce", attendre(lambda: bouton() == "Mettre à jour", 8))
+    AppHelper.callAfter(b.cocher)
+    verifier("menu sans la ligne", attendre(b.nouvelle.isHidden, 5))
+    maj.NOUVEAUTES, barre.present = adresse, present
+    v.maj.publiees = []
+    v.regler("versions", True)
 
 
 def cocher_et_jeter(js, mode):
@@ -586,6 +631,7 @@ def essai():
     vraie_souris(bouton, w)
     nouveautes(bouton, w)
     batterie_simulee(bouton, w)
+    annonce_de_version(js)
     desinstallation(js)
     doublons_et_restes(js)
     tous_les_onglets(js)

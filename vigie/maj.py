@@ -1,10 +1,12 @@
-"""Mise à jour depuis GitHub, uniquement quand l'utilisateur la demande.
+"""Mise à jour depuis GitHub. Rien ne s'installe sans que l'utilisateur le demande.
 
-L'archive de la branche par défaut est téléchargée, puis son propre installateur
+Pour annoncer une version, Vigie lit la liste publiée des nouveautés : un petit
+fichier, sans rien envoyer. À l'installation, l'archive de la branche par défaut est téléchargée, puis son propre installateur
 prépare la nouvelle version à côté de l'ancienne et ne les échange qu'à la fin.
 Un échec laisse donc l'app en place.
 """
 
+import json
 import os
 import re
 import shutil
@@ -15,6 +17,7 @@ from vigie import VERSION
 
 DEPOT = "sonnywagler-stack/vigie"
 ARCHIVE = "https://codeload.github.com/%s/tar.gz/HEAD" % DEPOT  # HEAD : branche par défaut
+NOUVEAUTES = "https://raw.githubusercontent.com/%s/HEAD/vigie/nouveautes.json" % DEPOT
 
 
 def numero(texte):
@@ -22,11 +25,60 @@ def numero(texte):
     return tuple(int(n) for n in re.findall(r"\d+", texte))
 
 
+def nouveautes(texte):
+    """[{version, points}], la plus récente d'abord, ou None si le texte est illisible.
+
+    Le fichier vient du réseau : seul ce qui a la forme attendue est gardé.
+    """
+    try:
+        liste = json.loads(texte)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(liste, list):
+        return None
+    lues = []
+    for n in liste:
+        if not (isinstance(n, dict) and isinstance(n.get("points"), list)
+                and isinstance(n.get("version"), str)
+                and re.fullmatch(r"[0-9]{1,4}(\.[0-9]{1,4}){1,3}", n["version"])):
+            continue
+        points = [p.strip()[:300] for p in n["points"][:8] if isinstance(p, str) and p.strip()]
+        lues.append({"version": n["version"], "points": points})
+    return sorted(lues, key=lambda n: numero(n["version"]), reverse=True) or None
+
+
+def nouveautes_installees():
+    """Ce que change la version en place, en une phrase."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nouveautes.json"),
+                  encoding="utf-8") as f:
+            liste = nouveautes(f.read()) or []
+    except OSError:
+        return ""
+    return next((n["points"][0] for n in liste if n["version"] == VERSION and n["points"]), "")
+
+
 class MiseAJour:
     def __init__(self, donnees):
+        self.publiees = []  # versions plus récentes que celle-ci, la dernière d'abord
         self._dossier = os.path.join(donnees, "telechargement")
         self._journal = os.path.join(donnees, "mise-a-jour.txt")
         self._verrou = threading.Lock()
+
+    def chercher(self):
+        """Demande à GitHub les versions publiées. Faux si la réponse n'est pas arrivée."""
+        try:
+            r = subprocess.run(
+                ["curl", "-sSL", "--fail", "--max-time", "20", "--max-filesize", "200000",
+                 NOUVEAUTES],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            return False
+        liste = None if r.returncode else nouveautes(r.stdout.decode("utf-8", "replace"))
+        if liste is None:
+            return False
+        self.publiees = [n for n in liste if numero(n["version"]) > numero(VERSION)]
+        return True
 
     def lancer(self):
         """Renvoie un message, sauf en cas de succès : l'app est alors relancée."""
@@ -40,6 +92,7 @@ class MiseAJour:
             if version is None:
                 return {"message": "La version publiée est incomplète. Rien n'a été modifié."}
             if numero(version) <= numero(VERSION):
+                self.publiees = []
                 return {"message": "Vigie est à jour (version %s)." % VERSION}
             self._installer()
             return {"message": "La version %s n'a pas pu s'installer. Votre version actuelle "

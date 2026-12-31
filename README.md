@@ -18,11 +18,17 @@ Pour la retirer : `bash desinstaller.sh`.
 
 Le bouton **Mettre à jour** télécharge la version publiée ici, l'installe et
 relance l'app. Les réglages sont conservés, et un échec laisse
-la version actuelle en place. Vigie ne contacte GitHub qu'à ce moment-là, et
-n'envoie aucune donnée sur votre Mac.
+la version actuelle en place.
 
-Pour publier une version : augmenter `VERSION` dans `vigie/__init__.py`, puis
-fusionner sur la branche par défaut.
+Quand une nouvelle version est prête, une bulle l'annonce une seule fois et le bouton
+change de couleur. Vigie montre alors ce qui change et attend votre accord.
+Pour le savoir, elle lit une page publique de GitHub à l'ouverture, puis deux fois par
+jour. Elle n'envoie aucune donnée sur votre Mac, mais GitHub voit son adresse
+Internet, comme pour toute visite. **Annoncer les nouvelles versions**, dans les
+réglages du panneau, coupe cette lecture.
+
+Pour publier une version : augmenter `VERSION` dans `vigie/__init__.py`, décrire ce qui
+change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par défaut.
 
 ## Ce qu'elle montre
 
@@ -74,7 +80,8 @@ passent à l'orange ou au rouge seulement en cas de problème.
   chauffe, si le stockage est presque plein ou si la batterie est faible. Elle ne
   se répète pas avant une demi-heure (un jour pour le stockage).
 - **Réglages** (dans le panneau, ou clic droit) : capsules et chiffre affichés
-  dans la barre, couleurs, alertes, raccourci ⌃⌥V, ouverture à la connexion.
+  dans la barre, couleurs, alertes, raccourci ⌃⌥V, ouverture à la connexion, annonce
+  des nouvelles versions.
 
 L'historique garde les dernières 24 heures dans un fichier local, et le bilan un
 résumé des 15 derniers jours. Les moments où Vigie ne tournait pas restent vides.
@@ -92,7 +99,7 @@ menus est pleine, macOS cache les icônes en trop, surtout près de l'encoche.
   personnel (pilotes, services dans `/Library`), ni ses données protégées par macOS
   (`~/Library/Containers`).
 
-Aucune donnée ne quitte le Mac. L'animation se met en pause quand la fenêtre est
+Aucune donnée sur votre Mac n'est envoyée. L'animation se met en pause quand la fenêtre est
 cachée, et s'arrête si « Réduire les animations » est activé dans macOS.
 
 ## Développement

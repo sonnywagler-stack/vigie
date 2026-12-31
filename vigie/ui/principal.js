@@ -3,7 +3,7 @@ const CLES = ["cpu", "ram", "disque", "batterie", "net"];
 const [CPU, RAM, DISQUE, BATTERIE, NET] = CLES.keys();
 const TEXTE = 150;  // hauteur réservée aux chiffres en bas de chaque réservoir
 let vue = "direct", ouvert = null, survole = null, vise = null;
-let derniere = null, recueA = 0, passe = null, fiche = null, version = null;
+let derniere = null, recueA = 0, passe = null, fiche = null, version = null, prete = null;
 
 const scene = $("#scene"), blocs = CLES.map((c) => $(`.bac[data-cle=${c}]`));
 const eau = new Liquide($("#eau"), { bacs: CLES, zone: TEXTE, marge: 24 });
@@ -78,7 +78,7 @@ blocs.forEach((b, i) => {
   b.addEventListener("pointerenter", () => { survole = i; });
   b.addEventListener("pointerleave", () => { if (survole === i) survole = null; });
 });
-addEventListener("keydown", (e) => { if (e.key === "Escape" && ouvert && !$("#confirmer").open) ouvrirBac(ouvert); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && ouvert && !$("dialog[open]")) ouvrirBac(ouvert); });
 
 // --- Onglets -------------------------------------------------------------------
 const onglets = [...document.querySelectorAll("[role=tab]")];
@@ -305,6 +305,7 @@ function dessiner(m) {
   voyant($(".voyant"), m.verdict.niveau);
   $(".verdict h1").textContent = m.verdict.titre;
   $(".verdict p").textContent = $(".verdict p").title = m.verdict.detail;
+  if (prete !== m.version_prete) { prete = m.version_prete; nommerMaj(); }
   dessinerBacs(m);
   gouttesProcessus(m);
 
@@ -687,19 +688,39 @@ async function dessinerFiche(m) {
 }
 
 // --- Mise à jour ------------------------------------------------------------------------------
-$("#maj").onclick = async () => {
-  const bouton = $("#maj");
+const bouton = $("#maj"), nouveautes = $("#nouveautes");
+function nommerMaj() {
+  if (!bouton.disabled) bouton.textContent = prete ? `Installer la ${prete}` : "Mettre à jour";
+  bouton.classList.toggle("prete", !!prete);
+}
+async function installer() {
+  nouveautes.close();
   bouton.disabled = true;
   bouton.textContent = "Mise à jour…";
   // En cas de succès, l'installateur ferme et rouvre l'app : la réponse n'arrive jamais.
   try { dire((await api().mettre_a_jour()).message); }
-  finally { bouton.textContent = "Mettre à jour"; bouton.disabled = false; }
-};
+  finally { bouton.disabled = false; nommerMaj(); }
+}
+// Appelée aussi par Vigie, depuis la bulle et le menu : ce que changent les versions publiées.
+async function montrerVersion() {
+  const liste = await api().nouveautes();
+  if (!liste.length || bouton.disabled || $("dialog[open]")) return;
+  $("h2", nouveautes).textContent = `Vigie ${liste[0].version} est prête`;
+  $("p", nouveautes).textContent = "Vos réglages sont conservés. Vigie se ferme et se rouvre seule.";
+  $("section", nouveautes).replaceChildren(...liste.flatMap((n) => [
+    ...(liste.length > 1 ? [el("h3", {}, `Version ${n.version}`)] : []),
+    el("ul", {}, ...n.points.map((p) => el("li", {}, p)))]));
+  nouveautes.showModal();
+}
+const [plusTard, oui] = nouveautes.querySelectorAll("button");
+plusTard.onclick = () => nouveautes.close();
+oui.onclick = installer;
+bouton.onclick = () => (prete ? montrerVersion() : installer());
 async function lireVersion() {
   if (version || !window.pywebview?.api?.version) return;
   const v = await api().version();
   version = v.version;
-  if (v.vient_de_changer) dire(`Vigie ${v.version} est installée. ${v.nouveau}`);
+  if (v.vient_de_changer) dire(`Vigie ${v.version} est installée. ${v.nouveau}`.trim());
 }
 
 // --- Départ -----------------------------------------------------------------------------------

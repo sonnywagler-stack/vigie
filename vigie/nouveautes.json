@@ -1,0 +1,15 @@
+[
+  {
+    "version": "1.7",
+    "points": [
+      "Vigie vous prévient quand une nouvelle version est prête, et montre ce qu'elle change avant de l'installer.",
+      "L'annonce se coupe dans les réglages du panneau."
+    ]
+  },
+  {
+    "version": "1.6",
+    "points": [
+      "Nettoyage retrouve les fichiers en double et les restes d'applications supprimées."
+    ]
+  }
+]

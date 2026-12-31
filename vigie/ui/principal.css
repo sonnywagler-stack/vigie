@@ -16,6 +16,7 @@ nav button[aria-selected="true"] { color: var(--fond); }
 .discret:active, .principal:active { transform: scale(.94); }
 .discret:disabled { color: var(--encre2); }
 .discret + .discret { margin-left: 6px; }
+.discret.prete { background: var(--cpu); color: var(--fond); font-weight: 650; }
 .bascule { display: flex; align-items: center; gap: 9px; font-weight: 550; }
 .bascule input { position: absolute; opacity: 0; }
 .bascule i { width: 38px; height: 22px; border-radius: 99px; background: rgb(255 255 255 / .16); position: relative; transition: background .3s; }
@@ -188,6 +189,11 @@ dialog::backdrop { background: rgb(12 8 42 / .6); }
 dialog h2 { font-size: 19px; font-weight: 700; margin-bottom: 6px; }
 dialog ul { list-style: none; padding: 0; }
 dialog ul:empty { display: none; }
+#nouveautes section { margin-top: 16px; max-height: 45vh; overflow-y: auto; }
+#nouveautes h3 { font-size: 13px; font-weight: 650; }
+#nouveautes h3:not(:first-child) { margin-top: 16px; }
+#nouveautes li { position: relative; padding: 5px 0 5px 20px; font-size: 14px; overflow-wrap: anywhere; }
+#nouveautes li::before { content: ""; position: absolute; left: 2px; top: 12px; width: 7px; height: 7px; border-radius: 99px; background: var(--cpu); }
 dialog label { display: flex; gap: 12px; margin-top: 14px; }
 dialog label span { min-width: 0; font-weight: 600; }
 dialog label small { display: block; font-size: 12px; font-weight: 450; color: var(--encre2); overflow-wrap: anywhere; }

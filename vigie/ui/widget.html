@@ -7,6 +7,7 @@
   <header>
     <svg class="voyant" viewBox="0 0 18 18" aria-hidden="true"></svg>
     <h1>Lecture en cours…</h1>
+    <button id="nouvelle" hidden><svg viewBox="0 0 16 16"><path d="M8 3.300v8.500M4.500 8.500L8 12l3.500-3.500"/></svg></button>
     <button id="epingler" aria-pressed="false" title="Garder à l'écran" aria-label="Garder à l'écran"><svg viewBox="0 0 16 16"><path d="M5.300 2h5.400M6.200 2v4.200L4.300 8.700v1h7.400v-1L9.800 6.200V2M8 9.700V14"/></svg></button>
     <button id="ouvrir" title="Ouvrir Vigie" aria-label="Ouvrir Vigie"><svg viewBox="0 0 16 16"><path d="M9.500 2.500h4v4M13.500 2.500L8 8M6.500 3h-3a1 1 0 0 0-1 1v8.500a1 1 0 0 0 1 1H12a1 1 0 0 0 1-1v-3"/></svg></button>
     <button id="regler" aria-pressed="false" title="Réglages" aria-label="Réglages"><svg viewBox="0 0 16 16"><path d="M2 5h6.200M12.300 5H14M2 11h1.700M7.800 11H14"/><circle cx="10.200" cy="5" r="2"/><circle cx="5.800" cy="11" r="2"/></svg></button>
@@ -44,6 +45,7 @@
       <label>Capsules en couleur<input type="checkbox" role="switch" id="o-couleur"></label>
       <label>Ouvrir ce panneau avec ⌃⌥V<input type="checkbox" role="switch" id="o-raccourci"></label>
       <label>Lancer Vigie à la connexion<input type="checkbox" role="switch" id="o-demarrage"></label>
+      <label>Annoncer les nouvelles versions<input type="checkbox" role="switch" id="o-versions"></label>
     </div>
     <p id="mot" role="status"></p>
     <footer><span id="version"></span><button class="lien" id="maj">Mettre à jour</button><button class="lien" id="quitter">Quitter Vigie</button></footer>

@@ -393,7 +393,8 @@ class Bulle:
 
     # niveau: (symbole, couleur)
     SIGNES = dict({n: ("exclamationmark.triangle.fill", c) for n, c in VueIcone.ALERTES.items()},
-                  bilan=("chart.bar.fill", "controlAccentColor"))
+                  bilan=("chart.bar.fill", "controlAccentColor"),
+                  version=("arrow.down.circle.fill", "controlAccentColor"))
 
     def montrer(self, bouton, niveau, titre, detail, cle):
         self.fermer()
@@ -492,6 +493,7 @@ class BarreMenus(AppKit.NSObject):
         self.menu = menu = AppKit.NSMenu.alloc().init()
         self.resume = self._ajouter(menu, "Lecture en cours…", None)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
+        self.nouvelle = self._ajouter(menu, "", "montrerVersion:")
         self._ajouter(menu, "Ouvrir Vigie", "ouvrir:")
         self.epingle = self._ajouter(menu, "Épingler le widget à l'écran", "basculerEpingle:")
         self._ajouter(menu, "Réglages…", "reglages:")
@@ -501,9 +503,9 @@ class BarreMenus(AppKit.NSObject):
         self.panneau = Panneau(_vigie.widget)
         self.panneau.sortie = lambda: bouton.highlight_(False)
         self.veilleur = mesures.Veilleur(_vigie.prefs["signalees"])
-        self.bulle = Bulle(lambda cle: _vigie.ouvrir_ailleurs(cle) if cle == "bilan"
+        self.bulle = Bulle(lambda cle: _vigie.ouvrir_ailleurs(cle) if cle in ("bilan", "version")
                            else self.deplier(cle))
-        self._lundi_apres = 0
+        self._annonce_apres = 0
         self._cachee, self.vue = 0, None
         self.appliquer("raccourci")
         if _vigie.prefs["epingle"]:
@@ -520,6 +522,9 @@ class BarreMenus(AppKit.NSObject):
     @objc.python_method
     def cocher(self):
         self.epingle.setState_(int(_vigie.prefs["epingle"]))
+        version = _vigie.version_prete()
+        self.nouvelle.setHidden_(version is None)
+        self.nouvelle.setTitle_("Installer Vigie %s…" % version if version else "")
 
     @objc.python_method
     def dessiner(self):
@@ -592,11 +597,14 @@ class BarreMenus(AppKit.NSObject):
             _vigie.prefs["signalees"] = self.veilleur.signalees
             if not self.panneau.ouvert():
                 self.bulle.montrer(bouton, *urgentes[cle], cle=cle)
-        elif time.monotonic() > self._lundi_apres and present():
-            self._lundi_apres = time.monotonic() + 60
-            annonce = not self.panneau.ouvert() and _vigie.rendez_vous()
-            if annonce:
-                self.bulle.montrer(bouton, "bilan", *annonce, cle="bilan")
+        elif time.monotonic() > self._annonce_apres and present() and not self.panneau.ouvert():
+            self._annonce_apres = time.monotonic() + 60
+            for cle, annonce in (("bilan", _vigie.rendez_vous),
+                                 ("version", _vigie.annonce_version)):
+                textes = annonce()
+                if textes:  # une seule bulle à la fois : l'autre attend une minute
+                    self.bulle.montrer(bouton, cle, *textes, cle=cle)
+                    break
 
     # Actions
 
@@ -647,6 +655,9 @@ class BarreMenus(AppKit.NSObject):
 
     def ouvrir_(self, _):
         _vigie.ouvrir()
+
+    def montrerVersion_(self, _):
+        _vigie.ouvrir_ailleurs("version")
 
     def basculerEpingle_(self, _):
         _vigie.epingler(not _vigie.prefs["epingle"])

@@ -14,7 +14,7 @@ from vigie import VERSION
 from vigie.applications import Applications
 from vigie.bilan import Bilan
 from vigie.doublons import Doublons
-from vigie.maj import MiseAJour
+from vigie.maj import MiseAJour, nouveautes_installees
 from vigie.mesures import VOLUME, Collecteur, Journal
 from vigie.nettoyage import Entretien, relever_en_arriere_plan
 from vigie.restes import Restes
@@ -25,8 +25,6 @@ DONNEES = os.path.expanduser(
     "~/Library/Application Support/Vigie" if MAC else "~/.local/share/vigie")
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
-# Affiché une fois, à la première ouverture après la mise à jour.
-NOUVEAU = "Nouveau dans Nettoyage : les fichiers en double et les restes d'applications."
 RESERVOIRS = ("cpu", "ram", "disque", "batterie")
 ONGLETS = ("bilan", "stockage", "applications", "nettoyage")
 CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
@@ -74,7 +72,9 @@ class Preferences:
             "alertes": ["cpu", "ram", "disque", "batterie"], "raccourci": False,
             # Bulle du lundi, dernière semaine annoncée, et empreinte de l'app qui a eu
             # l'accès aux dossiers : une autre empreinte ferait revenir les demandes de macOS.
-            "lundi": True, "semaine": None, "acces": None}
+            "lundi": True, "semaine": None, "acces": None,
+            # Annoncer les nouvelles versions, et la dernière déjà annoncée.
+            "versions": True, "annoncee": None}
         try:
             with open(self._fichier, encoding="utf-8") as f:
                 self._valeurs.update(json.load(f))
@@ -100,7 +100,8 @@ class Pont:
         self._v = vigie
 
     def mesures(self):
-        return self._v.collecteur.instantane()
+        m = self._v.collecteur.instantane()
+        return m and dict(m, version_prete=self._v.version_prete())
 
     def machine(self):
         return self._v.collecteur.machine()
@@ -208,11 +209,16 @@ class Pont:
         return self._v.icone(str(nom))
 
     def ouvrir(self, destination=None):
-        self._v.ouvrir(destination if destination in RESERVOIRS + ONGLETS else None)
+        self._v.ouvrir(destination if destination in RESERVOIRS + ONGLETS + ("version",)
+                       else None)
 
     def version(self):
-        return {"version": VERSION, "nouveau": NOUVEAU,
+        return {"version": VERSION, "nouveau": nouveautes_installees(),
                 "vient_de_changer": self._v.vient_de_changer()}
+
+    def nouveautes(self):
+        """Ce que changent les versions publiées depuis celle-ci."""
+        return self._v.maj.publiees
 
     def mettre_a_jour(self):
         return self._v.maj.lancer()
@@ -227,7 +233,9 @@ class Vigie:
         self.bilan.amorcer(journal.minutes(), disque.f_blocks * disque.f_frsize)
         self.collecteur = Collecteur(journal, self.bilan)
         self.collecteur.abonner(self._relever)
+        self.collecteur.abonner(self._guetter_version)
         self._releve_apres = time.time() + 600  # laisse le Mac démarrer tranquille
+        self._version_apres = time.time() + 30
         self.entretien = Entretien()
         self.entretien.a_la_fin = self._analyse_finie
         self.applications = Applications()
@@ -291,7 +299,8 @@ class Vigie:
             self._sur_le_fil(self.principale.native.deminiaturize_, None)
         if destination:
             self.principale.evaluate_js("%s(%s)" % (
-                "montrerOnglet" if destination in ONGLETS else "montrerBac",
+                "montrerVersion" if destination == "version"
+                else "montrerOnglet" if destination in ONGLETS else "montrerBac",
                 json.dumps(destination)))
 
     def ouvrir_ailleurs(self, destination):
@@ -311,7 +320,7 @@ class Vigie:
     def reglages(self):
         m = self.collecteur.instantane()
         return dict({c: self.prefs[c] for c in ("barre", "chiffre", "couleur", "alertes",
-                                                "raccourci")},
+                                                "raccourci", "versions")},
                     demarrage=self.au_demarrage(), version=VERSION,
                     batterie=bool(m and m["batterie"]))
 
@@ -322,8 +331,10 @@ class Vigie:
                 return  # une icône vide serait introuvable
         elif cle == "chiffre":
             valeur = valeur if valeur in CAPSULES else None
-        elif cle in ("couleur", "raccourci", "lundi"):
+        elif cle in ("couleur", "raccourci", "lundi", "versions"):
             valeur = bool(valeur)
+            if cle == "versions":
+                self._version_apres = 0  # réactivée : la réponse doit venir tout de suite
         elif cle == "demarrage":
             return self.regler_demarrage(bool(valeur))
         else:
@@ -417,6 +428,33 @@ class Vigie:
         if annonce:
             self.prefs["semaine"] = semaine
         return annonce
+
+    # --- Nouvelles versions -----------------------------------------------
+
+    def _guetter_version(self, m):
+        """Demande à GitHub, à l'ouverture puis deux fois par jour, ce qui est publié."""
+        maintenant = time.time()
+        if not self.prefs["versions"] or maintenant < self._version_apres:
+            return
+        self._version_apres = maintenant + 12 * 3600
+
+        def travail():
+            if not self.maj.chercher():  # sans connexion, au réveil par exemple
+                self._version_apres = time.time() + 1800
+        threading.Thread(target=travail, daemon=True).start()
+
+    def version_prete(self):
+        """Le numéro de la version à installer, ou None."""
+        publiees = self.maj.publiees
+        return publiees[0]["version"] if self.prefs["versions"] and publiees else None
+
+    def annonce_version(self):
+        """La bulle d'une nouvelle version : (titre, détail), une fois par version, ou None."""
+        version = self.version_prete()
+        if version is None or version == self.prefs["annoncee"]:
+            return None
+        self.prefs["annoncee"] = version
+        return "Vigie %s est prête" % version, "Cliquez pour voir ce qui change."
 
     # --- Ouverture à la connexion -----------------------------------------
 

@@ -286,6 +286,7 @@ suivre((m) => {
   if ($("#options").hidden) $("h1").textContent = m.verdict.titre;
   $("h1").title = m.verdict.detail;
   $("#batterie").hidden = !m.batterie;
+  annoncer(m.version_prete);
   const n = m.niveaux;
   remplir(0, n.cpu, n.cpu, .8 + n.cpu / 22, profilCoeurs(m.cpu.coeurs));
   remplir(1, n.ram, n.ram, { elevee: 3, critique: 5 }[m.ram.pression] ?? .9);
@@ -312,7 +313,7 @@ function dessinerReglages() {
       b.setAttribute("aria-pressed", nom === "chiffre" ? reglages.chiffre === c : reglages[nom].includes(c));
     });
   }
-  for (const n of ["couleur", "raccourci", "demarrage"]) $("#o-" + n).checked = reglages[n];
+  for (const n of ["couleur", "raccourci", "demarrage", "versions"]) $("#o-" + n).checked = reglages[n];
   $("#version").textContent = `Vigie ${reglages.version}`;
 }
 async function regler(nom, valeur) {
@@ -325,7 +326,7 @@ function cocher(nom, c) {
   $("#mot").textContent = nom === "barre" && !apres.length ? "Gardez au moins une capsule : sans elle, l'icône disparaîtrait." : "";
   return regler(nom, apres);
 }
-for (const n of ["couleur", "demarrage", "raccourci"]) $("#o-" + n).onchange = async (e) => {
+for (const n of ["couleur", "demarrage", "raccourci", "versions"]) $("#o-" + n).onchange = async (e) => {
   await regler(n, e.target.checked);
   if (n !== "raccourci" || !reglages.raccourci) return;
   // macOS refuse un raccourci déjà pris : Vigie le remet alors sur arrêt.
@@ -335,6 +336,14 @@ for (const n of ["couleur", "demarrage", "raccourci"]) $("#o-" + n).onchange = a
     if (!reglages.raccourci) $("#mot").textContent = "Une autre application utilise déjà ⌃⌥V.";
   }, 400);
 };
+function annoncer(version) {
+  const b = $("#nouvelle"), titre = version ? `Installer Vigie ${version}` : "";
+  if (b.title === titre) return;
+  b.hidden = !version;
+  b.title = titre; b.setAttribute("aria-label", titre);
+  $("#maj").textContent = version ? `Installer la ${version}` : "Mettre à jour";
+}
+$("#nouvelle").onclick = () => api().ouvrir("version");
 $("#maj").onclick = async () => {
   const b = $("#maj");
   b.disabled = true;
