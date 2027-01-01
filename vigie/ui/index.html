@@ -26,30 +26,26 @@
 </div>
 
 <main id="scene">
-  <canvas id="eau" aria-hidden="true"></canvas>
+  <canvas id="relief" aria-hidden="true"></canvas>
   <div id="direct" role="tabpanel" aria-labelledby="t-direct">
     <article class="bac" data-cle="cpu">
-      <button class="prise" aria-expanded="false" aria-label="Processeur"></button>
-      <div class="texte"><b class="chiffre" id="cpu-total">–</b><span class="nom">Processeur</span><span class="sous" id="cpu-detail"></span></div>
-      <div class="detail"><h2>Applications les plus actives</h2><ol id="procs-cpu"></ol><p class="aide" id="cpu-coeurs"></p><button class="principal vers-pourquoi">Pourquoi ça a ramé ?</button></div>
+      <div class="tuile"><button class="prise" aria-expanded="false" aria-label="Processeur"></button><div class="texte"><b class="chiffre" id="cpu-total">–</b><span class="nom">Processeur</span><span class="sous" id="cpu-detail"></span></div></div>
+      <div class="detail"><div id="suivis" hidden><h2>Vigie vous préviendra</h2><ul class="legende" id="suivis-liste"></ul><div id="suivis-choix"><label class="bascule">Garder le Mac éveillé jusque-là<input type="checkbox" role="switch" id="s-eveil"><i aria-hidden="true"></i></label><label class="bascule">Jouer un son<input type="checkbox" role="switch" id="s-son"><i aria-hidden="true"></i></label></div></div><h2>Applications les plus actives</h2><ol id="procs-cpu"></ol><p class="aide">La cloche vous prévient quand une application a fini de travailler.</p><button class="principal vers-pourquoi">Pourquoi ça a ramé ?</button><p class="aide" id="cpu-coeurs"></p></div>
     </article>
     <article class="bac" data-cle="ram">
-      <button class="prise" aria-expanded="false" aria-label="Mémoire"></button>
-      <div class="texte"><b class="chiffre" id="ram-total">–</b><span class="nom">Mémoire</span><span class="sous" id="ram-detail"></span></div>
+      <div class="tuile"><button class="prise" aria-expanded="false" aria-label="Mémoire"></button><div class="texte"><b class="chiffre" id="ram-total">–</b><span class="nom">Mémoire</span><span class="sous" id="ram-detail"></span></div></div>
       <div class="detail"><h2>Répartition</h2><div class="parts" id="ram-parts" role="img"></div><ul class="legende" id="ram-legende"></ul><h2>Plus gros occupants</h2><ol id="procs-ram"></ol></div>
     </article>
     <article class="bac" data-cle="disque">
-      <button class="prise" aria-expanded="false" aria-label="Stockage"></button>
-      <div class="texte"><b class="chiffre" id="disque-total">–</b><span class="nom">Stockage</span><span class="sous" id="disque-detail"></span></div>
+      <div class="tuile"><button class="prise" aria-expanded="false" aria-label="Stockage"></button><div class="texte"><b class="chiffre" id="disque-total">–</b><span class="nom">Stockage</span><span class="sous" id="disque-detail"></span></div></div>
       <div class="detail"><h2>Disque</h2><ul class="legende" id="disque-legende"></ul><button class="principal" id="vers-stockage">Voir ce qui prend de la place</button></div>
     </article>
     <article class="bac" data-cle="batterie">
-      <button class="prise" aria-expanded="false" aria-label="Batterie"></button>
-      <div class="texte"><b class="chiffre" id="bat-total">–</b><span class="nom">Batterie</span><span class="sous" id="bat-detail"></span></div>
+      <div class="tuile"><button class="prise" aria-expanded="false" aria-label="Batterie"></button><div class="texte"><b class="chiffre" id="bat-total">–</b><span class="nom">Batterie</span><span class="sous" id="bat-detail"></span></div></div>
       <div class="detail"><div id="bat-partage" hidden><h2>Consommation en ce moment</h2><ol id="procs-bat"></ol></div><button class="principal" id="vers-batterie">Ce qui vide la batterie</button><h2>Batterie</h2><ul class="legende" id="bat-legende"></ul></div>
     </article>
     <article class="bac" data-cle="net">
-      <div class="texte"><b class="chiffre" id="net-total">–</b><span class="nom">sélectionnés</span><span class="sous" id="net-sous"></span></div>
+      <div class="tuile"><div class="texte"><b class="chiffre" id="net-total">–</b><span class="nom">sélectionnés</span><span class="sous" id="net-sous"></span></div></div>
     </article>
   </div>
   <div id="etiquettes" aria-hidden="true"></div>
@@ -61,7 +57,7 @@
     <div class="filtres"><div class="choix" id="bi-epoques" role="group" aria-label="Période du bilan"><button data-epoque="jour" aria-pressed="true">24 heures</button><button data-epoque="semaine" aria-pressed="false">7 jours</button><button data-epoque="batterie" aria-pressed="false">Batterie</button></div></div>
     <div class="pour-jour" id="pq">
       <div id="pq-cadre"><canvas id="pq-courbe" tabindex="0" role="slider" aria-label="Moment de la journée"></canvas></div>
-      <div class="cles" aria-hidden="true"><span><i style="background:var(--t-cpu)"></i>Processeur</span><span><i style="background:var(--t-ram)"></i>Mémoire</span><span id="pq-cle"><i></i>Ralentissement</span></div>
+      <div class="cles" aria-hidden="true"><span><i style="background:var(--glace)"></i>Processeur</span><span><i style="background:var(--t-ram)"></i>Mémoire</span><span id="pq-cle"><i></i>Ralentissement</span></div>
       <h2 id="pq-quand"></h2>
       <p id="pq-phrase"></p>
       <div id="pq-colonnes"><div><h3>Processeur</h3><ul class="fichiers apps" id="pq-apps"></ul></div><div><h3>Mémoire</h3><ul class="fichiers apps" id="pq-memoires"></ul></div></div>
@@ -69,7 +65,7 @@
     </div>
     <div id="en" hidden>
       <div id="en-cadre"><canvas id="en-courbe" tabindex="0" role="slider" aria-label="Moment de la décharge"></canvas></div>
-      <div class="cles"><span><i style="background:var(--t-batterie)"></i>Consommation</span><span id="en-cle"><i></i>Veille</span><b id="en-quand"></b></div>
+      <div class="cles"><span><i style="background:var(--glace)"></i>Consommation</span><span id="en-cle"><i></i>Veille</span><b id="en-quand"></b></div>
       <h2>Ce qui a vidé la batterie</h2>
       <p id="en-phrase"></p>
       <ul class="fichiers apps" id="en-parts"></ul>
@@ -140,8 +136,8 @@
 </main>
 
 <footer id="temps" aria-label="Les deux dernières minutes">
-  <div class="cles"><span><i style="background:var(--t-cpu)"></i>Processeur <b id="h-cpu"></b></span><span><i style="background:var(--t-ram)"></i>Mémoire <b id="h-ram"></b></span><em id="h-quand">Glissez sur les courbes pour revenir en arrière</em></div>
-  <div class="cles"><span><i style="background:var(--t-recu)"></i>Reçu <b id="h-recu"></b></span><span><i style="background:var(--t-envoye)"></i>Envoyé <b id="h-envoye"></b></span></div>
+  <div class="cles"><span><i style="background:var(--glace)"></i>Processeur <b id="h-cpu"></b></span><span><i style="background:var(--t-ram)"></i>Mémoire <b id="h-ram"></b></span><em id="h-quand">Glissez sur les courbes pour revenir en arrière</em></div>
+  <div class="cles"><span><i style="background:var(--glace)"></i>Reçu <b id="h-recu"></b></span><span><i style="background:var(--t-envoye)"></i>Envoyé <b id="h-envoye"></b></span></div>
   <canvas id="courbes"></canvas>
 </footer>
 
@@ -150,7 +146,8 @@
 <dialog id="nouveautes"><h2></h2><p></p><section></section><div><button>Plus tard</button><button class="principal" autofocus>Installer</button></div></dialog>
 <div id="bulle" hidden></div>
 <script src="commun.js"></script>
-<script src="liquide.js"></script>
+<script src="relief.js"></script>
+<script src="points.js"></script>
 <script src="principal.js"></script>
 <script src="pourquoi.js"></script>
 <script src="batterie.js"></script>

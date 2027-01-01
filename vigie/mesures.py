@@ -147,6 +147,10 @@ NOMS_SYSTEME = (("WindowServer", "Affichage de macOS"), ("kernel_task", "Noyau d
 def application(executable, nom):
     """(nom, dossier .app ou None) : « …/Google Chrome.app/…/Helper » donne Google Chrome."""
     trouve = re.match(r"(/.*?/([^/]+)\.app)/", executable or "")
+    # Le Python livré avec Xcode sert à tous les scripts : ce n'est pas Xcode qui travaille.
+    python = re.match(r"(/.*\.app/Contents/Developer/.*/Python\.app)/", executable or "")
+    if python:
+        return "Python", python.group(1)
     if trouve:
         return trouve.group(2), trouve.group(1)
     for debut, clair in NOMS_SYSTEME:
@@ -292,7 +296,7 @@ def verdict(m):
 
 
 def alertes(m):
-    """Niveau d'alerte de chaque réservoir de la barre des menus, None si tout va bien."""
+    """Niveau d'alerte de chaque repère de la barre des menus, None si tout va bien."""
     ram, d = m["ram"], m["disque"]
     libre = d["disponible"] / d["total"] if d["total"] else 1
     recent = m["historique"]["cpu"][-15:]
@@ -313,12 +317,12 @@ def _batterie_faible(b):
 
 
 def niveau_debit(octets):
-    """Hauteur du liquide pour un débit, de 0 (1 Ko/s) à 100 (100 Mo/s), chaque pas valant x10."""
+    """Niveau d'un débit, de 0 (1 Ko/s) à 100 (100 Mo/s), chaque pas valant x10."""
     return max(0, min(100, 20 * math.log10(octets / 1000))) if octets > 1000 else 0
 
 
 def niveaux(m):
-    """Remplissage de chaque capsule, de 0 à 100. None si la mesure n'existe pas sur ce Mac."""
+    """Niveau de chaque composant, de 0 à 100. None si la mesure n'existe pas sur ce Mac."""
     return {"cpu": m["cpu"]["total"], "ram": m["ram"]["pourcentage"],
             "disque": m["disque"]["pourcentage"],
             "batterie": m["batterie"]["pourcentage"] if m["batterie"] else None,
@@ -343,7 +347,7 @@ def chiffre(m, cle):
 
 
 def urgences(m):
-    """Ce qui mérite de déranger : {capsule: (niveau, titre, detail)}.
+    """Ce qui mérite de déranger : {composant: (niveau, titre, detail)}.
 
     Bien plus strict que `alertes`, qui ne fait que colorer l'icône.
     """
@@ -388,11 +392,11 @@ class Veilleur:
     PAUSES = {"disque": 86400}
 
     def __init__(self, signalees=None):
-        self.signalees = signalees or {}  # capsule: [date, niveau], conservé entre deux ouvertures
+        self.signalees = signalees or {}  # composant: [date, niveau], conservé entre deux ouvertures
         self._actives = set()
 
     def examiner(self, trouvees, maintenant):
-        """Renvoie la capsule à signaler, ou None."""
+        """Renvoie le composant à signaler, ou None."""
         nouvelles = [c for c in trouvees if c not in self._actives]
         choisie = None
         for cle, (niveau, _, _) in trouvees.items():
@@ -496,10 +500,10 @@ class Journal:
 class Collecteur:
     """Mesure la machine chaque seconde dans un fil d'exécution séparé."""
 
-    def __init__(self, journal=None, bilan=None, causes=None, energie=None):
+    def __init__(self, journal=None, bilan=None, causes=None, energie=None, suivi=None):
         self._verrou = threading.Lock()
         self.journal = journal or Journal()
-        self.bilan, self.causes, self.energie = bilan, causes, energie
+        self.bilan, self.causes, self.energie, self.suivi = bilan, causes, energie, suivi
         self._instantane = None
         self._machine = None
         self._abonnes = []
@@ -784,7 +788,18 @@ class Collecteur:
             self.causes.applications(apps)
         if self.energie:
             self.energie.applications(apps)
+        if self.suivi:
+            self.suivi.lire(procs, noms, dossiers, self._parent)
         return {"applications": gourmands(apps, 8)}
+
+    @staticmethod
+    def _parent(pid):
+        """(numéro, nom) du programme qui a lancé celui-ci, ou None."""
+        try:
+            parent = psutil.Process(pid).parent()
+            return parent and (parent.pid, parent.name())
+        except (psutil.Error, OSError):
+            return None
 
     def dossier_application(self, nom):
         """Emplacement d'une application vue en cours d'exécution, ou None."""

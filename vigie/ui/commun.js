@@ -51,6 +51,20 @@ function etatBatterie(b) {
   return b.minutes ? `Encore ${duree(b.minutes * 60)}` : "Sur batterie";
 }
 
+// La cloche : « préviens-moi quand cette application aura fini ».
+function cloche(action) {
+  const b = el("button", { class: "cloche", onclick: action });
+  b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.8 3.8 0 0 0-3.800 3.800c0 3.300-1.400 4.300-1.400 5.300h10.400c0-1-1.400-2-1.400-5.300A3.800 3.800 0 0 0 8 2.200z"/><path d="M6.500 13.400a1.600 1.600 0 0 0 3 0"/></svg>';
+  return b;
+}
+const estSuivie = (suivi, nom) => !!suivi?.apps.some((a) => a.nom === nom);
+function regleCloche(b, suivi, nom) {
+  const oui = estSuivie(suivi, nom), titre = oui ? `Ne plus surveiller ${nom}` : `Me prévenir quand ${nom} aura fini`;
+  b.hidden = !suivi || suivi.exclues.includes(nom);
+  b.setAttribute("aria-pressed", oui);
+  if (b.title !== titre) { b.title = titre; b.setAttribute("aria-label", titre); }
+}
+
 // Appelle `dessiner` chaque seconde, seulement quand la fenêtre est visible.
 function suivre(dessiner) {
   const api = () => window.pywebview.api;

@@ -1,6 +1,6 @@
 // Onglet Nettoyage : caches, montage vidéo, fichiers en double, restes d'applications et fichiers oubliés.
-// Le réservoir contient ce qui est coché ; le reste flotte au-dessus. Cocher un
-// élément le fait tomber dans le liquide, dont le niveau monte d'autant.
+// Le socle montre ce qui est coché en braise, et le reste en bleu. Cocher un
+// élément fait monter et rougir ses pions.
 const MODES = {
   tout: { boite: $("#tout"), titre: "Nettoyage", bouton: "Tout vérifier", agir: verifierTout,
     detail: "Vigie cherche d'un seul coup les caches, ceux du montage vidéo, les fichiers en double, les restes d'applications et les fichiers oubliés. Rien ne part sans votre accord. macOS peut vous demander l'accès à vos dossiers." },
@@ -15,7 +15,7 @@ const MODES = {
   oublies: { boite: $("#oublies"), titre: "Fichiers oubliés", bouton: "Rechercher", agir: chercherOublies,
     detail: "Recherche des gros fichiers et des vieux téléchargements qui n'ont pas servi depuis des mois. Rien ne part sans votre accord." },
 };
-for (const m of Object.values(MODES)) Object.assign(m, { etat: "neuf", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] });
+for (const m of Object.values(MODES)) Object.assign(m, { etat: "neuf", bloque: false, relire: null, choix: 0, total: 0, groupes: [] });
 let mode = "tout";
 
 /** Change ce qu'affiche un mode, à l'écran seulement s'il est ouvert. */
@@ -37,11 +37,10 @@ function afficherMode() {
   for (const [cle, { boite }] of Object.entries(MODES)) boite.hidden = cle !== mode;
   dessinerOu();
   const part = m.avance ?? (m.total ? m.choix / m.total : 0);
-  niveau(NET, 92 * part);
-  $("#net-total").textContent = m.avance != null ? pct(100 * m.avance) : m.total ? octets(m.choix) : "0";
-  $(".bac[data-cle=net] .nom").textContent = m.avance != null ? "comparés" : "sélectionnés";
-  $("#net-sous").textContent = m.avance == null && m.total ? `sur ${octets(m.total)} trouvés` : "";
-  eau.definirGouttes(NET, m.gouttes);
+  niveau(NET, 100 * part);
+  $(".bac[data-cle=net] .nom").textContent = m.avance != null ? "comparés" : m.total ? "sélectionnés" : "";  // rien à compter avant une recherche
+  texteBac("net", m.avance != null ? pct(100 * m.avance) : m.total ? octets(m.choix) : "", m.avance == null && m.total ? `sur ${octets(m.total)} trouvés` : "");
+  relief.definirGroupes(NET, m.groupes);
 }
 function choisirMode(cle) {
   mode = cle;
@@ -54,7 +53,7 @@ document.querySelectorAll("#net-mode button").forEach((b) => (b.onclick = () => 
 const somme = (l) => l.reduce((s, x) => s + Number(x.dataset?.octets ?? x), 0);
 const casesDe = (cle) => [...MODES[cle].boite.querySelectorAll(".elements input")];
 const cochees = (cle) => casesDe(cle).filter((c) => c.checked);
-const goutte = (id, nom, place, total, sort) => ({ id, nom, valeur: octets(place), titre: nom, detail: `${octets(place)}, ${sort}`, taille: place / total * .5 });
+const groupe = (id, nom, place, total, sort) => ({ id, nom, valeur: octets(place), titre: nom, detail: `${octets(place)}, ${sort}`, part: place / total });
 
 /** Une case qui commande toutes les autres, avec son état intermédiaire. */
 function maitresse(liste, titre, apres) {
@@ -97,7 +96,7 @@ function compter(cle) {
   const libres = toutes.filter((c) => !c.checked).sort((a, b) => b.dataset.octets - a.dataset.octets).slice(0, 10);
   presenter(cle, { choix, total, bloque: !choix,
     bouton: !choix ? "Rien de sélectionné" : cle === "caches" ? `Supprimer ${octets(choix)}` : `Jeter ${octets(choix)}`,
-    gouttes: libres.map((c) => goutte(c.dataset.id, c.dataset.nom, Number(c.dataset.octets), total, "conservé")) });
+    groupes: libres.map((c) => groupe(c.dataset.id, c.dataset.nom, Number(c.dataset.octets), total, "conservé")) });
 }
 
 /** Lance une recherche, et rend la main à la personne si elle échoue. */
@@ -111,10 +110,10 @@ async function rechercher(cle, recherche) {
   }
   if (!enGroupe) dessinerCorbeille();
 }
-const rien = (cle, titre, detail, agir) => { MODES[cle].boite.replaceChildren(); presenter(cle, { etat: "rien", titre, detail, agir, bouton: "Rechercher à nouveau", bloque: false, relire: null, choix: 0, total: 0, gouttes: [] }); };
+const rien = (cle, titre, detail, agir) => { MODES[cle].boite.replaceChildren(); presenter(cle, { etat: "rien", titre, detail, agir, bouton: "Rechercher à nouveau", bloque: false, relire: null, choix: 0, total: 0, groupes: [] }); };
 function viderReservoir(cle) {
-  presenter(cle, { choix: 0, gouttes: [] });
-  if (cle === mode || mode === "tout") eau.eclabousser(NET, eau.bacs[NET].l / 2, 2);
+  presenter(cle, { choix: 0, groupes: [] });
+  if (cle === mode || mode === "tout") relief.onde(NET, 2.5);
 }
 const aLaCorbeille = (r, raison) => (r.nombre ? `${octets(r.octets)} à la corbeille. Videz-la pour récupérer la place.` : "Rien n'a été déplacé.")
   + (r.echecs ? ` ${pluriel(r.echecs, "Un élément reste", "éléments restent")} en place : ${raison}.` : "");
@@ -235,7 +234,7 @@ function chercherDoublons() {
   return rechercher("doublons", async () => {
     await api().chercher_doublons();
     MODES.doublons.boite.replaceChildren();
-    presenter("doublons", { titre: "Recherche en cours", bouton: "Arrêter", bloque: false, choix: 0, total: 0, gouttes: [], avance: 0, agir: arreterDoublons });
+    presenter("doublons", { titre: "Recherche en cours", bouton: "Arrêter", bloque: false, choix: 0, total: 0, groupes: [], avance: 0, agir: arreterDoublons });
     for (;;) {
       const e = await api().etat_doublons();
       if (e.etat !== "en_cours") { presenter("doublons", { avance: null }); finDoublons(e); break; }
@@ -298,7 +297,7 @@ function compterDoublons() {
   const restent = groupes.map((g) => [g, aGagner(g, g.copies.filter((c) => parties.has(c.id)).length)]);
   const total = groupes.reduce((s, g) => s + aGagner(g), 0), choix = total - restent.reduce((s, [, r]) => s + r, 0);
   presenter("doublons", { choix, total, bloque: !choix, bouton: choix ? `Jeter ${octets(choix)}` : "Rien de sélectionné",
-    gouttes: restent.filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([g, r]) => goutte(g.copies[0].id, g.nom, r, total, "encore en double")) });
+    groupes: restent.filter(([, r]) => r > 0).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([g, r]) => groupe(g.copies[0].id, g.nom, r, total, "encore en double")) });
 }
 async function viderDoublons() {
   presenter("doublons", { etat: "agit", bouton: "En cours…", bloque: true, relire: null });
@@ -408,8 +407,8 @@ function resumer() {
           ? { titre: "Vérification incomplète", detail: "Une recherche n'est pas allée au bout. Relancez la vérification." }
           : avis ? { titre: `${octets(avis)} à revoir`, detail: "Rien d'autre à nettoyer. Ouvrez le détail des fichiers oubliés pour choisir." }
             : { titre: "Rien à nettoyer", detail: "Aucun cache, doublon, reste d'application ni fichier oublié à retirer." }) });
-  MODES.tout.gouttes = en("cherche") || !total ? [] : cles.map((c) => [c, compte(c) - retenu(c)]).filter(([, reste]) => reste > 0)
-    .map(([c, reste]) => goutte(c, PARTIES[c].nom, reste, total, "non sélectionnés"));
+  MODES.tout.groupes = en("cherche") || !total ? [] : cles.map((c) => [c, compte(c) - retenu(c)]).filter(([, reste]) => reste > 0)
+    .map(([c, reste]) => groupe(c, PARTIES[c].nom, reste, total, "non sélectionnés"));
 }
 /**
  * Restes et montage passent avant les caches : ce qui est aux deux ne doit compter qu'une fois.

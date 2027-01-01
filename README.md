@@ -32,17 +32,28 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
 
 ## Ce qu'elle montre
 
-- **En direct** : un réservoir de liquide par composant (processeur, mémoire,
-  stockage, batterie), rempli à hauteur de son utilisation. La surface du
-  processeur suit chaque cœur, et la mémoire se calcule comme dans le Moniteur
-  d'activité.
-  - Un clic ouvre le détail d'un réservoir.
-  - Les applications flottent en gouttes, d'autant plus grosses qu'elles
-    consomment. On peut les attraper et les lancer.
+- **En direct** : un relief de 576 pions par composant (processeur, mémoire, stockage,
+  batterie), en trois dimensions. Les couleurs vont du froid au chaud.
+  - Le processeur est un paysage en mouvement : ses cœurs de gauche à droite, et une
+    rangée par seconde, la plus récente devant.
+  - Ailleurs, chaque application ou dossier occupe autant de pions qu'il prend de place.
+    La mémoire se calcule comme dans le Moniteur d'activité.
+  - Les pions se lèvent sous le pointeur, et le relief se tourne en le tirant. Un clic
+    ouvre le détail, où survoler une application montre ses pions.
   - Glisser sur les courbes du bas remonte les deux dernières minutes.
+- **Préviens-moi quand c'est fini** : la cloche d'une application, dans le panneau ou dans
+  l'onglet En direct. Une bulle et un son annoncent la fin de son travail, et la bulle
+  attend votre retour si vous êtes ailleurs.
+  - Vigie reconnaît deux fins : l'application s'est arrêtée, ou elle est retombée au calme
+    après avoir travaillé. Dans ce second cas elle le suppose, et l'écrit. Elle ne sait
+    pas si un export a réussi.
+  - Une commande lancée par un script (Python, Node, make…) n'est finie que lorsque le
+    script l'est aussi.
+  - Tant que le travail dure, le Mac ne s'endort pas tout seul : l'écran peut s'éteindre,
+    mais fermer le capot l'endort toujours. Sous 10 % de batterie, Vigie le laisse dormir.
 - **Bilan, 24 heures** : pourquoi ça a ramé. Chaque ralentissement est daté, avec sa
   cause (processeur saturé, mémoire saturée ou surchauffe) et l'application
-  responsable. Glisser sur la courbe rend au réservoir son état de ce moment-là. Le
+  responsable. Glisser sur la courbe rend au relief son état de ce moment-là. Le
   panneau fait de même sur ses courbes d'une heure et de 24 heures.
   - Une minute compte comme lente si le processeur a passé 20 secondes au-dessus de
     85 %, si macOS a signalé une mémoire critique ou un Mac trop chaud, ou s'il a
@@ -96,20 +107,20 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
 
 ## Le widget
 
-Il vit dans la barre des menus : des capsules miniatures donnent le niveau du
+Il vit dans la barre des menus : des colonnes de points donnent le niveau du
 processeur, de la mémoire et du stockage. Elles suivent la couleur de la barre et
 passent à l'orange ou au rouge seulement en cas de problème.
 
-- **Clic** : le panneau descend, avec cinq capsules (processeur, mémoire,
-  stockage, batterie, réseau). Chacune a sa courbe sur 2 minutes, 1 heure ou
-  24 heures, ses chiffres clés et les applications qui la remplissent.
+- **Clic** : le panneau descend, avec cinq reliefs (processeur, mémoire,
+  stockage, batterie, réseau). Celui qu'on touche passe devant, avec sa courbe sur
+  2 minutes, 1 heure ou 24 heures, ses chiffres clés et les applications qui l'occupent.
 - **Quitter une application** : survoler sa ligne, puis confirmer. Elle se ferme
   comme avec Cmd+Q et peut donc proposer d'enregistrer.
 - **Tirer le panneau**, ou l'épingle : il reste à l'écran, à la place choisie.
 - **Alertes** : une bulle descend sous l'icône si la mémoire sature, si le Mac
   chauffe, si le stockage est presque plein ou si la batterie est faible. Elle ne
   se répète pas avant une demi-heure (un jour pour le stockage).
-- **Réglages** (dans le panneau, ou clic droit) : capsules et chiffre affichés
+- **Réglages** (dans le panneau, ou clic droit) : repères et chiffre affichés
   dans la barre, couleurs, alertes, raccourci ⌃⌥V, ouverture à la connexion, annonce
   des nouvelles versions.
 
@@ -139,7 +150,9 @@ python3 -m unittest discover tests
 ```
 
 `tests/essai_mac.py` ouvre l'app complète sur un Mac et vérifie ses fenêtres.
-`vigie/ui/liquide.js` dessine le liquide (WebGL 2), sans dépendance.
+`vigie/ui/relief.js` dessine les pions (WebGL 2), sans dépendance.
 
-Police : [Mona Sans](https://github.com/github/mona-sans), licence SIL Open Font
-License (`vigie/ui/mona-sans-LICENCE.txt`).
+Polices, sous licence SIL Open Font License (textes dans `vigie/ui`) :
+[Hubot Sans](https://github.com/github/hubot-sans) et
+[Mona Sans](https://github.com/github/mona-sans) pour le texte,
+[Doto](https://github.com/oliverlalan/Doto) pour les grands nombres.

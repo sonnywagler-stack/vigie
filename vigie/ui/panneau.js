@@ -1,51 +1,103 @@
-// Le panneau de la barre des menus. Les capsules sont celles de l'icône, en grand :
-// celle qu'on touche s'élargit et montre sa courbe, ses chiffres et ce qui la remplit.
-const CLES = ["cpu", "ram", "disque", "batterie", "net"], VIDE = 8, TUBE = 112;
+// Le panneau de la barre des menus. Cinq reliefs : celui qu'on choisit vient devant, en grand,
+// avec sa courbe, ses chiffres et ce qui le remplit.
+const CLES = ["cpu", "ram", "disque", "batterie", "net"];
+const [CPU, RAM, DISQUE, BATTERIE, NET] = CLES.keys();
 const NOMS = { cpu: "Processeur", ram: "Mémoire", disque: "Stockage", batterie: "Batterie", net: "Réseau" };
 const api = () => window.pywebview.api;
-LIQUIDES.net = ["#2f3aa8", "#5a6bff", "#9dbcff"];
-const scene = $("#scene"), boutons = CLES.map((c) => $("#" + c));
-const eau = new Liquide($("#eau"), { bacs: CLES, zone: .01, marge: 8, nettete: 2, repos: 40, calme: 24, arrondi: 23, vide: .2 });
-let choix = "cpu", epingle = false, derniere = null, complement = {};
+const scene = $("#scene"), boutons = CLES.map((c) => $("#" + c)), sombre = matchMedia("(prefers-color-scheme: dark)");
+const relief = new Relief($("#relief"), { socles: CLES, cote: 18, marge: 14, repos: 40, calme: 24, halo: .7, elevation: .72 });
+const habillage = () => { relief.theme = sombre.matches ? "sombre" : "clair"; relief.reveiller(400); tracer(); };
+let choix = "cpu", epingle = false, derniere = null, complement = {}, survole = null;
 
-// --- Capsules ---
-const largeurs = CLES.map(() => ({ p: 46, v: 0 })), chiffres = CLES.map(() => ({ p: 0, v: 0, cible: null }));
+// --- Places ---
+const GRAND = { x: 0, y: 0, l: 190, h: 156 }, PETIT = { x: 196, y: 0, l: 58, h: 78 };
 const presents = () => CLES.filter((c) => c !== "batterie" || !derniere || derniere.batterie);
-eau.avant = (dt) => {
-  const vues = presents(), libre = scene.clientWidth - VIDE * (vues.length - 1), etroit = vues.length > 4 ? 46 : 58;
-  CLES.forEach((c, i) => ressort(largeurs[i], !vues.includes(c) ? 0 : c === choix ? libre - etroit * (vues.length - 1) : etroit, dt || .016, 170, 20));
-  // Le rebond ne doit pas faire dépasser l'ensemble du panneau.
-  const k = libre / vues.reduce((s, c) => s + largeurs[CLES.indexOf(c)].p, 0);
-  let x = 0;
-  eau.bacs.forEach((b, i) => {
-    const vue = vues.includes(CLES[i]);
-    Object.assign(b, { x, l: vue ? largeurs[i].p * k : 0, h: TUBE, opacite: vue ? 1 : 0 });
-    boutons[i].style.left = `${x}px`; boutons[i].style.width = `${b.l}px`;
-    if (vue) x += b.l + VIDE;
+const AXES = ["cx", "cy", "cote", "dy"], ressorts = CLES.map(() => Object.fromEntries(AXES.map((a) => [a, { p: 0, v: 0 }])));
+const chiffres = CLES.map(() => ({ p: 0, v: 0, cible: null }));
+let place = [], pose = false;
+function placer() {
+  const petits = presents().filter((c) => c !== choix);
+  place = CLES.map((c, i) => {
+    const n = petits.indexOf(c), p = c === choix ? GRAND : n < 0 ? null : { ...PETIT, x: PETIT.x + (n % 2) * PETIT.l, y: Math.floor(n / 2) * PETIT.h };
+    const b = boutons[i];
+    b.classList.toggle("grand", p === GRAND);
+    if (!p) return { cx: 290, cy: 120, cote: 0, dy: 0 };
+    Object.assign(b.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.l}px`, height: `${p.h}px` });
+    return p === GRAND ? { cx: 105, cy: 101, cote: 108, dy: 0 } : { cx: p.x + p.l / 2, cy: p.y + 23, cote: 34, dy: 0 };
   });
+}
+relief.avant = (dt) => {
+  CLES.forEach((c, i) => {
+    const s = relief.socles[i], r = ressorts[i];
+    for (const a of AXES) {
+      const but = a === "dy" ? (survole === i && c !== choix ? .12 : 0) : place[i][a];
+      if (!pose) r[a].p = but;
+      ressort(r[a], but, dt, 150, 18);
+      s[a] = r[a].p;
+    }
+    s.cote = Math.max(0, s.cote);
+  });
+  pose = true;
   chiffres.forEach((n, i) => {
     if (n.cible === null) return;
     ressort(n, n.cible, dt, 60, 15.5);
-    const v = Math.abs(n.p - n.cible) < (CLES[i] === "net" ? 500 : .3) ? n.cible : Math.max(0, n.p);
-    const t = CLES[i] === "net" ? debit(v) : pct(Math.min(100, v)), f = $("strong", boutons[i]);
-    if (f.textContent !== t) f.textContent = t;
+    const v = Math.abs(n.p - n.cible) < (i === NET ? 500 : .3) ? n.cible : Math.max(0, n.p);
+    ecrire($("strong", boutons[i]), i === NET ? debit(v) : pct(Math.min(100, v)));
   });
-  defiler();
+  if (trace?.court) peindre();
 };
-CLES.forEach((c, i) => { boutons[i].style.setProperty("--l1", LIQUIDES[c][1]); boutons[i].style.setProperty("--l2", LIQUIDES[c][2]); });
-
-function remplir(i, valeur, niveau, agitation, profil) {
-  chiffres[i].cible = valeur;
-  boutons[i].style.setProperty("--niveau", `${niveau}%`);
-  boutons[i].dataset.alerte = derniere.alertes[CLES[i]] ?? "";
-  Object.assign(eau.bacs[i], { profil: profil ?? plat(niveau), agitation });
+// L'unité est plus petite que le nombre ; le texte, lui, reste « 34 % ».
+function ecrire(n, t) {
+  if (n.dataset.t === t) return;
+  n.dataset.t = t;
+  const [, valeur, unite] = t.match(/^([\d\s.,]*\d)?(.*)$/);
+  n.replaceChildren(valeur ?? "", el("i", {}, unite));
 }
+relief.apres = () => {
+  const g = relief.groupes.find((x) => x.vedette && x.visible && x.socle === CLES.indexOf(choix)), n = $("#nom");
+  n.style.opacity = g ? 1 : 0;
+  if (!g) return;
+  if (n.textContent !== g.infos.nom) n.textContent = g.infos.nom;
+  n.style.transform = `translate(${borner(g.x, n.offsetWidth / 2, scene.clientWidth - n.offsetWidth / 2).toFixed(1)}px, ${Math.max(26, g.y - 8).toFixed(1)}px) translate(-50%, -100%)`;
+};
+// Un groupe de pions et sa ligne dans la liste s'éclairent ensemble.
+function viserApp(nom) {
+  for (const g of relief.groupes) g.vedette = g.infos.id === nom && g.socle === CLES.indexOf(choix);
+  for (const l of lignes.values()) l.classList.toggle("vise", !!nom && l.dataset.app === nom);
+  relief.reveiller();
+}
+
+// Chaque application occupe autant de pions qu'elle prend de place.
+function remplir(m) {
+  const n = m.niveaux, h = m.historique, total = m.cpu.coeurs.length, app = (a, part) => ({ id: a.nom, nom: fiches.get(a.nom)?.nom ?? a.nom, part });
+  const poser = (i, valeur, niveau, agitation = 0, chaud = false) => {
+    chiffres[i].cible = valeur;
+    boutons[i].style.setProperty("--niveau", `${niveau}%`);
+    boutons[i].dataset.alerte = m.alertes[CLES[i]] ?? "";
+    Object.assign(relief.socles[i], { niveau, agitation, chaleur: chaud ? .9 : .34 });
+  };
+  for (const [i, valeurs, passees] of [[CPU, m.cpu.coeurs, h.cpu.slice(0, -1)], [NET, [niveauDebit(m.reseau.recu), niveauDebit(m.reseau.envoye)], h.recu.slice(0, -1).map((v, k) => [niveauDebit(v), niveauDebit(h.envoye[k])])]]) {
+    relief.socles[i].mode = "terrain";
+    relief.pousserRangee(i, valeurs, passees);
+  }
+  poser(CPU, n.cpu, n.cpu);
+  poser(RAM, n.ram, n.ram, { elevee: .8, critique: 1.6 }[m.ram.pression]);
+  poser(DISQUE, n.disque, n.disque, Math.min(1.2, (m.disque.lecture + m.disque.ecriture) / 1.5e8), n.disque >= 90);
+  if (m.batterie) poser(BATTERIE, n.batterie, n.batterie, m.batterie.secteur && n.batterie < 100 ? 1.2 : 0, n.batterie <= 20 && !m.batterie.secteur);
+  poser(NET, m.reseau.recu + m.reseau.envoye, n.net);
+  relief.definirGroupes(CPU, m.applications.cpu.map((a) => app(a, a.cpu / 100 / total)));
+  relief.definirGroupes(RAM, m.applications.memoire.map((a) => app(a, a.memoire / m.ram.total)));
+  const conso = (m.batterie?.partage?.apps ?? []).filter((a) => a.watts >= .1), somme = Math.max(1, conso.reduce((t, a) => t + a.watts, 0), m.batterie?.partage?.total ?? 0);
+  relief.definirGroupes(BATTERIE, conso.map((a) => app(a, a.watts / somme * n.batterie / 100)));
+}
+// La même échelle que le repère de la barre des menus : chaque palier est un débit dix fois plus grand.
+const niveauDebit = (v) => (v < 1000 ? 0 : Math.min(100, 20 * Math.log10(v / 1000)));
 
 // --- Courbe : les deux dernières minutes, ou l'historique d'une heure ou d'un jour ---
 const COURBES = { cpu: ["cpu"], ram: ["ram"], batterie: ["batterie"], disque: ["lecture", "ecriture"], net: ["recu", "envoye"] };
 const SIGNES_DEBIT = { recu: "↓", envoye: "↑", lecture: "Lu", ecriture: "Écrit" };
 const LARGE = 312, HAUT = 58, courbe = $("#courbe");
-let minutes = 2, trace = null, passe = null, passeA = 0, dessineA = 0;
+let tour = 0, minutes = 2, trace = null, passe = null, passeA = 0, dessineA = 0;
 const enDebit = () => COURBES[choix].length === 2;
 const duree1 = () => (choix === "batterie" && minutes === 2 ? 60 : minutes);  // la batterie bouge trop lentement
 
@@ -53,18 +105,6 @@ function plafond(max) {
   if (!enDebit()) return max > 50 ? 100 : max > 25 ? 50 : 25;
   const p = 10 ** Math.floor(Math.log10(Math.max(max, 1e4)));
   return [1, 2, 5, 10].map((k) => k * p).find((v) => v >= max);
-}
-function chemin(valeurs, max, aire) {
-  const pas = LARGE / (valeurs.length - 1), y = (v) => (HAUT - 1.5 - v / max * (HAUT - 5)).toFixed(1);
-  let d = "", debut = null;
-  valeurs.forEach((v, i) => {
-    const x = (i * pas).toFixed(1);
-    if (v == null) { if (aire && debut !== null) d += `V${HAUT}H${debut}Z`; debut = null; return; }
-    d += debut === null ? (aire ? `M${x} ${HAUT}V${y(v)}` : `M${x} ${y(v)}h.01`) : `L${x} ${y(v)}`;
-    debut ??= x;
-    if (aire && i === valeurs.length - 1) d += `V${HAUT}H${debut}Z`;
-  });
-  return d;
 }
 function tracer() {
   if (!derniere) return;
@@ -76,26 +116,38 @@ function tracer() {
   } else {
     if (!passe || passe.pour !== `${choix} ${duree1()}`) { series = null; } else { series = champs.map((c) => passe.valeurs[c]); pas = passe.pas; }
   }
-  const connus = series ? series.flat().filter((v) => v != null) : [];
-  const assez = connus.length > champs.length;
-  for (const id of ["aire", "trace0", "trace1"]) $("#" + id).setAttribute("d", "");
-  $("#echelle").textContent = "";
+  const connus = series ? series.flat().filter((v) => v != null) : [], assez = connus.length > champs.length;
   trace = null;
+  $("#echelle").textContent = "";
   if (assez) {
     const max = plafond(Math.max(...connus));
-    trace = { series, max, pas, champs };
-    $("#aire").setAttribute("d", chemin(series[0], max, true));
-    series.forEach((s, i) => $("#trace" + i).setAttribute("d", chemin(s, max)));
+    trace = { series, max, pas, champs, court };
     $("#echelle").textContent = enDebit() ? debit(max) : pct(max);
     dessineA = performance.now();
   }
+  peindre();
   resumer(series && !assez);
 }
-// Entre deux mesures, la courbe des deux minutes glisse au lieu de sauter.
-function defiler() {
-  const k = trace && duree1() === 2 && !immobile.matches ? Math.max(0, 1 - (performance.now() - dessineA) / 1000) : 0;
-  $("#traces").setAttribute("transform", `translate(${(k * LARGE / 119).toFixed(2)} 0)`);
+// Une colonne de points par tranche de temps. Deux séries se répondent de part et d'autre du milieu.
+function peindre() {
+  const { c, L, H } = preparer(courbe);
+  if (!trace) return;
+  const theme = relief.theme, encre = style.getPropertyValue("--encre"), n = trace.series[0].length, nb = Math.floor(L / PAS);
+  // Entre deux mesures, la courbe des deux minutes glisse au lieu de sauter. Ses colonnes valent deux
+  // secondes : leur rang suit la mesure, sans quoi elles trembleraient.
+  const retard = trace.court && !immobile.matches ? 1 - Math.min(1, (performance.now() - dessineA) / 1000) : 0;
+  const colonnes = (serie) => {
+    if (trace.court) return serie.map((v, i) => [L - 3 - (n - 1 - i - retard) * L / 120, v === null ? null : v / trace.max]).filter((_, i) => (tour + n - i) % 2 === 0);
+    return Array.from({ length: nb }, (_, k) => {
+      const vus = serie.slice(Math.floor(k * n / nb), Math.max(Math.floor(k * n / nb) + 1, Math.floor((k + 1) * n / nb))).filter((v) => v != null);
+      return [(k + .5) * L / nb, vus.length ? Math.max(...vus) / trace.max : null];
+    });
+  };
+  if (trace.series.length === 1) colonnesDePoints(c, colonnes(trace.series[0]), H, H, { couleur: choix === "batterie" ? () => style.getPropertyValue("--c0") : (v) => teinteDe(.18 + .82 * v, theme) });
+  else trace.series.forEach((s, i) => colonnesDePoints(c, colonnes(s), H / 2, H / 2, { couleur: () => style.getPropertyValue(`--c${i}`), sens: i ? -1 : 1 }));
+  if (visee !== null) repere(c, borner(visee, 1, L - 1), 0, H, encre);
 }
+const style = getComputedStyle(document.documentElement);
 function resumer(vide) {
   let t = "";
   if (visee !== null && trace) {
@@ -104,9 +156,7 @@ function resumer(vide) {
       : heure(passe.debut + i * passe.pas);
     const v = trace.series.map((s) => s[i]);
     t = `${quand} : ` + (v[0] == null ? "pas de mesure" : enDebit() ? v.map((x, k) => `${SIGNES_DEBIT[trace.champs[k]]} ${debit(x)}`).join("  ") : pct(v[0]));
-    viser(i / (n - 1) * LARGE, v);
   } else {
-    viser(null);
     if (vide) t = "La courbe se remplit au fil des minutes.";
     else if (trace) {
       const s = trace.series[0].filter((x) => x != null), max = Math.max(...s);
@@ -125,20 +175,7 @@ function applicationsVisees() {
   const n = passe.applications.length, i = Math.min(n - 1, Math.max(0, Math.round(visee / LARGE * (n - 1))));
   return { instant: passe.debut + i * passe.pas, applications: passe.applications[i] };
 }
-function viser(x, valeurs = []) {
-  const g = $("#viseur");
-  g.toggleAttribute("hidden", x === null);
-  if (x === null) return;
-  g.setAttribute("transform", `translate(${x.toFixed(1)} 0)`);
-  g.querySelectorAll("circle").forEach((c) => c.remove());
-  valeurs.forEach((v, i) => {
-    if (v == null) return;
-    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    for (const [k, a] of Object.entries({ r: 4, cy: HAUT - 1.5 - v / trace.max * (HAUT - 5), fill: `var(--c${i})` })) c.setAttribute(k, a);
-    g.append(c);
-  });
-}
-const survoler = (x) => { visee = x; resumer(!trace); if (derniere && ["cpu", "ram", "batterie"].includes(choix)) lister(); };
+const survoler = (x) => { visee = x; peindre(); resumer(!trace); if (derniere && ["cpu", "ram", "batterie"].includes(choix)) lister(); };
 courbe.addEventListener("pointermove", (e) => survoler(e.clientX - courbe.getBoundingClientRect().left));
 courbe.addEventListener("pointerleave", () => survoler(null));
 courbe.addEventListener("click", () => { const v = applicationsVisees(); if (!v) return; if (choix === "batterie") api().ouvrir_energie(v.instant); else api().ouvrir_moment(v.instant, passe.pas); });
@@ -191,7 +228,7 @@ function chiffrer() {
   });
 }
 
-// --- Ce qui remplit la capsule choisie ---
+// --- Ce qui remplit le relief choisi ---
 const lignes = new Map(), fiches = new Map(), detail = $("#detail");
 async function ficheDe(nom) {
   if (fiches.has(nom)) return;
@@ -233,7 +270,15 @@ async function ejecter(l, id) {
   l.title = r.message;
   setTimeout(() => { delete l.dataset.fin; l.title = ""; l.classList.add("quittable"); }, 8000);
 }
-// `liste` : [{ cle, texte, valeur, app, disque, action }]. Une ligne qui change de rang glisse à sa place.
+async function surveiller(l) {
+  const demande = !estSuivie(derniere.suivi, l.dataset.app), r = await api().suivre(l.dataset.app, demande);
+  derniere.suivi = r.suivi;
+  l.dataset.fin = r.fait ? "Vigie vous préviendra" : !demande ? "Plus surveillée" : r.suivi.apps.length >= 5 ? "Cinq au maximum" : "Déjà finie";
+  lister();
+  setTimeout(() => { delete l.dataset.fin; lister(); }, 2200);
+}
+async function effacerFin(nom) { derniere.suivi = (await api().suivre(nom, false)).suivi; lister(); }
+// `liste` : [{ cle, texte, valeur, app, present, finie, disque, action }]. Une ligne qui change de rang glisse à sa place.
 function montrer(titre, liste, vide = "") {
   $("#titre").textContent = titre;
   const vues = new Set(liste.map((x) => x.cle));
@@ -244,7 +289,8 @@ function montrer(titre, liste, vide = "") {
     let l = lignes.get(x.cle);
     if (!l) {
       l = el(x.action ? "button" : "div", { class: "ligne naissante", onclick: x.action }, el("i"), el("span", {}, x.texte), el("b"));
-      if (x.app) l.append(el("button", { class: "fermer", "aria-label": `Quitter ${x.app}`, onclick: () => fermer(l) }, "Quitter"));
+      if (x.app) l.append(cloche((e) => { if (e.detail) e.currentTarget.blur(); surveiller(l); }), el("button", { class: "fermer", "aria-label": `Quitter ${x.app}`, onclick: () => fermer(l) }, "Quitter"));
+      if (x.finie) { l.append(el("button", { class: "fermer", "aria-label": `Effacer : ${x.texte}`, onclick: () => effacerFin(x.finie) }, "Effacer")); l.classList.add("finie", "quittable"); l.title = x.detail; }
       if (x.disque) { l.append(el("button", { class: "fermer", "aria-label": `Éjecter ${x.texte}`, onclick: () => ejecter(l, x.disque) }, "Éjecter")); l.classList.add("quittable"); }
       l.style.setProperty("--rang", rang);
       lignes.set(x.cle, l);
@@ -254,16 +300,23 @@ function montrer(titre, liste, vide = "") {
       if (x.app) { l.dataset.app = x.app; habiller(l); ficheDe(x.app); }
     }
     l.style.setProperty("--rang", rang);
+    if (x.app) { regleCloche($(".cloche", l), x.present && derniere.suivi, x.app); l.classList.toggle("dite", !!l.dataset.fin); }
     const v = l.dataset.fin ?? x.valeur;
     if ($("b", l).textContent !== v) $("b", l).textContent = v;
   });
 }
 const watts = (v) => `${nombre(v, 1)} W`;
-const lignesApps = (apps, valeur) => apps.map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, texte: a.nom, valeur: valeur(a) }));
+const lignesApps = (apps, valeur, present = true) => apps.map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, present, texte: a.nom, valeur: valeur(a) }));
+// Ce que Vigie surveille passe devant : d'abord ce qui vient de finir, puis ce qui travaille encore.
+function lignesActives(m) {
+  const s = m.suivi ?? { apps: [], finies: [] }, autres = m.applications.cpu.filter((a) => !estSuivie(s, a.nom));
+  return [...s.finies.slice(0, 1).map((f) => ({ cle: `finie ${f.nom}`, finie: f.nom, texte: f.titre, detail: f.detail, valeur: f.heure })),
+    ...lignesApps([...s.apps, ...autres], (a) => pct(a.cpu))].slice(0, 3);
+}
 function lister() {
   const m = derniere, c = complement[choix], alors = applicationsVisees();
   if (alors) return montrer(`À ${heure(alors.instant)}`, lignesApps((alors.applications ?? []).map(([nom, v]) => ({ nom, v })),
-    ({ v }) => (choix === "batterie" ? watts(v) : choix === "cpu" ? pct(v * m.cpu.coeurs.length) : memoire(v * 1e6))),
+    ({ v }) => (choix === "batterie" ? watts(v) : choix === "cpu" ? pct(v * m.cpu.coeurs.length) : memoire(v * 1e6)), false),
     choix === "batterie" ? "Sur secteur, ou Vigie ne mesurait pas encore." : "Vigie n'a pas retenu les applications de ce moment.");
   if (choix === "ram") return montrer("Applications les plus gourmandes", lignesApps(m.applications.memoire.slice(0, 3), (a) => memoire(a.memoire)));
   if (choix === "disque") return montrer("Libérer de la place", [
@@ -280,10 +333,10 @@ function lister() {
     if (apps.length) return montrer(acc.length ? "Ce qui consomme, et vos accessoires" : "Ce qui vide la batterie", [...apps, ...acc.slice(0, 3 - apps.length)]);
     if (acc.length) return montrer("Batterie des accessoires", acc.slice(0, 3));
   }
-  montrer("Applications les plus actives", lignesApps(m.applications.cpu.slice(0, 3), (a) => pct(a.cpu)));
+  montrer("Applications les plus actives", lignesActives(m));
 }
 
-// Certaines informations coûtent cher : elles ne sont lues que pour la capsule affichée.
+// Certaines informations coûtent cher : elles ne sont lues que pour le relief affiché.
 let enAttente = false;
 async function completer() {
   if (enAttente || document.hidden || !["batterie", "net"].includes(choix)) return;
@@ -299,36 +352,36 @@ async function completer() {
 function choisir(c) {
   choix = c;
   visee = null;
-  document.body.dataset.choix = c;
+  placer();
   CLES.forEach((n, i) => boutons[i].setAttribute("aria-pressed", n === c));
-  eau.reveiller(1800);
+  viserApp(null);
+  relief.reveiller(1800);
   cocherEtendue();
   if (!derniere) return;
   tracer(); chiffrer(); lister(); lirePasse(); completer();
 }
 
-let tour = 0;
+let completions = 0;
 suivre((m) => {
+  const neuve = !!m.batterie !== !!derniere?.batterie;
   derniere = m;
+  tour++;
+  if (neuve) placer();
   if (choix === "batterie" && !m.batterie) choisir("cpu");
   voyant($(".voyant"), m.verdict.niveau);
   if ($("#options").hidden) $("h1").textContent = m.verdict.titre;
   $("h1").title = m.verdict.detail;
   $("#batterie").hidden = !m.batterie;
   annoncer(m.version_prete);
-  const n = m.niveaux;
-  remplir(0, n.cpu, n.cpu, .8 + n.cpu / 22, profilCoeurs(m.cpu.coeurs));
-  remplir(1, n.ram, n.ram, { elevee: 3, critique: 5 }[m.ram.pression] ?? .9);
-  remplir(2, n.disque, n.disque, .8);
-  if (m.batterie) remplir(3, n.batterie, n.batterie, m.batterie.secteur ? 2 : .8);
-  remplir(4, m.reseau.recu + m.reseau.envoye, n.net, .8 + n.net / 25);
+  remplir(m);
   if (!$("#options").hidden) return;
   tracer(); chiffrer(); lister(); lirePasse();
-  if (tour++ % 3 === 0) completer();
+  if (completions++ % 3 === 0) completer();
 });
 
 // --- Réglages ---
 let reglages = null;
+const BASCULES = ["couleur", "raccourci", "demarrage", "versions", "eveil"];
 const PASTILLES = [["barre", CLES], ["chiffre", [null, ...CLES]], ["alertes", CLES.filter((c) => c !== "net")]];
 function dessinerReglages() {
   if (!reglages) return;
@@ -342,7 +395,7 @@ function dessinerReglages() {
       b.setAttribute("aria-pressed", nom === "chiffre" ? reglages.chiffre === c : reglages[nom].includes(c));
     });
   }
-  for (const n of ["couleur", "raccourci", "demarrage", "versions"]) $("#o-" + n).checked = reglages[n];
+  for (const n of BASCULES) $("#o-" + n).checked = reglages[n];
   $("#version").textContent = `Vigie ${reglages.version}`;
 }
 async function regler(nom, valeur) {
@@ -352,10 +405,10 @@ async function regler(nom, valeur) {
 function cocher(nom, c) {
   if (nom === "chiffre") return regler(nom, c);
   const avant = reglages[nom], apres = avant.includes(c) ? avant.filter((x) => x !== c) : [...avant, c];
-  $("#mot").textContent = nom === "barre" && !apres.length ? "Gardez au moins une capsule : sans elle, l'icône disparaîtrait." : "";
+  $("#mot").textContent = nom === "barre" && !apres.length ? "Gardez au moins un repère : sans lui, l'icône disparaîtrait." : "";
   return regler(nom, apres);
 }
-for (const n of ["couleur", "demarrage", "raccourci", "versions"]) $("#o-" + n).onchange = async (e) => {
+for (const n of BASCULES) $("#o-" + n).onchange = async (e) => {
   await regler(n, e.target.checked);
   if (n !== "raccourci" || !reglages.raccourci) return;
   // macOS refuse un raccourci déjà pris : Vigie le remet alors sur arrêt.
@@ -381,7 +434,7 @@ $("#maj").onclick = async () => {
 };
 $("#quitter").onclick = () => api().quitter_vigie();
 
-// Appelée aussi par Vigie : une capsule, ou « reglages ».
+// Appelée aussi par Vigie : un composant, ou « reglages ».
 async function montrerVue(vue) {
   const options = vue === "reglages";
   $("#options").hidden = !options;
@@ -396,20 +449,21 @@ async function montrerVue(vue) {
 }
 $("#regler").onclick = () => montrerVue($("#options").hidden ? "reglages" : choix);
 
-// --- Ouverture : le liquide se verse, les chiffres montent avec lui ---
+// --- Ouverture : les pions montent, les chiffres avec eux ---
 function vider() {
   if (epingle) return;
   if (!$("#options").hidden) montrerVue(choix);
+  for (const x of relief.socles) x.rangees = [];
   if (immobile.matches) return;
-  for (const b of eau.bacs) { b.surface.fill(0); b.vitesse.fill(0); }
+  for (const x of relief.socles) { x.h0.fill(0); x.v0.fill(0); x.l0.fill(0); }
   for (const n of chiffres) { n.p = 0; n.v = 0; }
 }
-document.addEventListener("visibilitychange", () => (document.hidden ? vider() : eau.reveiller(2600)));
+document.addEventListener("visibilitychange", () => (document.hidden ? vider() : relief.reveiller(2600)));
 
 // Appelée par Vigie. Épinglé, le panneau reste longtemps à l'écran : moins d'images, moins de batterie.
 function etatEpingle(oui) {
   epingle = oui;
-  Object.assign(eau, oui ? { repos: 24, calme: 8 } : { repos: 40, calme: 24 });
+  Object.assign(relief, oui ? { repos: 24, calme: 8 } : { repos: 40, calme: 24 });
   const b = $("#epingler"), titre = oui ? "Ranger dans la barre des menus" : "Garder à l'écran";
   b.setAttribute("aria-pressed", oui); b.title = titre; b.setAttribute("aria-label", titre);
 }
@@ -418,16 +472,20 @@ if (window.pywebview?.api?.preferences) lire(); else addEventListener("pywebview
 
 // --- Souris ---
 const position = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-document.documentElement.addEventListener("pointerleave", () => eau.sortir());
+document.documentElement.addEventListener("pointerleave", () => { relief.sortir(); survole = null; viserApp(null); });
 // Tirer le panneau le détache de la barre des menus : ce n'est un clic que s'il n'a pas bougé.
 let depart = null, tire = false;
 document.addEventListener("pointerdown", (e) => {
   depart = [e.screenX, e.screenY]; tire = false;
-  const [x, y] = position(e), i = eau.bacs.findIndex((b) => b.l && x >= b.x && x <= b.x + b.l);
-  if (i >= 0 && y > 0 && y < scene.clientHeight) eau.eclabousser(i, x, .7);
+  const p = relief.pionSous(...position(e));
+  if (p) relief.onde(p.rang, .8, ...position(e));
 });
 document.addEventListener("pointermove", (e) => {
-  eau.bouger(...position(e));
+  const [x, y] = position(e), dedans = y > 0 && y < scene.clientHeight;
+  if (dedans) relief.bouger(x, y); else relief.sortir();
+  survole = dedans ? boutons.findIndex((b) => b.contains(e.target)) : null;
+  const ligne = e.target.closest?.(".ligne[data-app]"), g = dedans ? relief.groupeSous(x, y) : null;
+  viserApp(ligne?.dataset.app ?? (g && CLES[g.socle] === choix ? g.infos.id : null));
   if (e.buttons && depart && Math.hypot(e.screenX - depart[0], e.screenY - depart[1]) > 6) tire = true;
 });
 document.addEventListener("pointerup", () => { if (tire) api().epingler(true); depart = null; });
@@ -436,4 +494,6 @@ document.addEventListener("click", (e) => { if (tire && e.detail) { e.stopPropag
 CLES.forEach((c, i) => (boutons[i].onclick = () => choisir(c)));
 $("#ouvrir").onclick = () => api().ouvrir(choix === "net" ? null : choix);
 $("#epingler").onclick = () => api().epingler(!epingle);
+sombre.addEventListener("change", habillage);
 choisir("cpu");
+habillage();

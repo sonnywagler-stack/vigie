@@ -10,7 +10,7 @@ const derniereMinute = () => journee.debut + journee.cpu.length - 1;
 const moment = () => Math.max(journee.debut, Math.min(derniereMinute(), survolee ?? choisie ?? derniereMinute()));
 const valeurA = (serie, minute) => journee[serie][minute - journee.debut] ?? null;
 const ralentissementA = (minute) => journee.ralentissements.find((r) => minute >= r.debut && minute <= r.fin);
-const bacDuMoment = () => (ralentissementA(moment())?.cause === "ram" ? RAM : CPU);
+const socleDuMoment = () => (ralentissementA(moment())?.cause === "ram" ? RAM : CPU);
 
 function lireEpoque() { return { jour: lireJournee, semaine: lireBilan, batterie: lireDecharges }[epoque](); }
 async function lireJournee() {
@@ -45,19 +45,18 @@ function montrerMoment(instant) {
   choisir($("#t-bilan"));
 }
 
-// --- Le réservoir et ses gouttes -----------------------------------------------------
+// --- Le socle et ses groupes -----------------------------------------------------
 const nommees = (champ, minute) => (valeurA(champ, minute) ?? []).map(([i, v]) => [journee.noms[i], v]);
 const enOctets = (mo) => memoire(mo * 1e6);
 function niveauMoment() {
-  const bac = bacDuMoment(), v = valeurA(CLES[bac], moment());
+  const bac = socleDuMoment(), v = valeurA(CLES[bac], moment());
   niveau(bac, v ?? 0);
-  eau.bacs[bac].agitation = 1 + (v ?? 0) / 14;
   texteBac(CLES[bac], v === null ? "–" : pct(v), `à ${heure(moment() * 60)}`);
 }
-function gouttesMoment() {
+function groupesMoment() {
   const m = moment();
-  eau.definirGouttes(CPU, nommees("apps", m).map(([nom, v]) => ({ id: nom, nom, valeur: pct(v), titre: nom, detail: `${pct(v)} du processeur à ${heure(m * 60)}`, taille: v / 100 * .8 })));
-  eau.definirGouttes(RAM, nommees("memoires", m).map(([nom, v]) => ({ id: nom, nom, valeur: enOctets(v), titre: nom, detail: `${enOctets(v)} de mémoire à ${heure(m * 60)}`, taille: v * 1e6 / (derniere?.ram.total ?? 16e9) * 1.6 })));
+  relief.definirGroupes(CPU, nommees("apps", m).map(([nom, v]) => ({ id: nom, nom, valeur: pct(v), titre: nom, detail: `${pct(v)} du processeur à ${heure(m * 60)}`, part: v / 100 })));
+  relief.definirGroupes(RAM, nommees("memoires", m).map(([nom, v]) => ({ id: nom, nom, valeur: enOctets(v), titre: nom, detail: `${enOctets(v)} de mémoire à ${heure(m * 60)}`, part: v * 1e6 / (derniere?.ram.total ?? 16e9) })));
 }
 
 // --- La page ----------------------------------------------------------------------------
@@ -97,7 +96,7 @@ function dessinerMoment() {
   document.querySelectorAll("#pq-liste button").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.debut === r?.debut));
   for (const [k, v] of Object.entries({ "aria-valuemin": journee.debut, "aria-valuemax": derniereMinute(), "aria-valuenow": m, "aria-valuetext": `${$("#pq-quand").textContent}. ${$("#pq-phrase").textContent}` })) toileJour.setAttribute(k, v);
   classer();
-  if (derniere) { gouttesMoment(); dessinerBacs(derniere); }
+  if (derniere) { groupesMoment(); dessinerBacs(derniere); }
   tracerJournee();
 }
 // Les lignes restent en place : seuls les noms et les chiffres changent sous la souris.
@@ -107,7 +106,7 @@ function lignesMoment(ul, liste, dire1, bac, vide) {
   while (ul.childElementCount > liste.length) ul.lastChild.remove();
   liste.forEach(([nom, v], i) => {
     let li = ul.children[i];
-    if (li?.dataset.goutte !== `${bac}:${nom}`) {
+    if (li?.dataset.groupe !== `${bac}:${nom}`) {
       const neuf = lier(el("li", {}, icone(nom), el("span", { title: nom }, nom), el("b")), `${bac}:${nom}`);
       if (li) li.replaceWith(neuf); else ul.append(neuf);
       li = neuf;
@@ -119,50 +118,30 @@ function lignesMoment(ul, liste, dire1, bac, vide) {
 // --- La courbe ----------------------------------------------------------------------------
 const placeDe = (minute) => (minute - journee.debut) / (journee.cpu.length - 1) * toileJour.clientWidth;
 function tracerJournee() {
-  const c = toileJour.getContext("2d"), D = devicePixelRatio, L = toileJour.clientWidth, H = toileJour.clientHeight, bas = H - MARGE_JOUR;
-  if (!L) return;
-  if (toileJour.width !== Math.round(L * D) || toileJour.height !== Math.round(H * D)) { toileJour.width = L * D; toileJour.height = H * D; }
-  c.setTransform(D, 0, 0, D, 0, 0);
-  c.clearRect(0, 0, L, H);
-  c.font = `11px ${getComputedStyle(document.body).fontFamily}`;
+  if (!toileJour.clientWidth) return;
+  const { c, L, H } = preparer(toileJour), bas = H - MARGE_JOUR;
   // Une marque aux heures rondes, dans l'heure du Mac.
   const t = new Date((journee.debut + 60) * 60000), saut = L < 560 ? 4 : 3;
   t.setMinutes(0, 0, 0);
   for (; t / 60000 <= derniereMinute(); t.setHours(t.getHours() + 1)) {
     if (t.getHours() % saut || t / 60000 < journee.debut) continue;
     const x = placeDe(t / 60000), texte = `${t.getHours()} h`, l = c.measureText(texte).width;
-    c.fillStyle = "rgb(185 178 224 / .14)"; c.fillRect(Math.round(x), 0, 1, bas);
-    if (x > l / 2 && x < L - l / 2) { c.fillStyle = teinte("--encre2"); c.fillText(texte, x - l / 2, H - 4); }
+    if (x > l / 2 && x < L - l / 2) { c.fillStyle = T.encre2; c.fillText(texte, x - l / 2, H - 4); }
   }
   for (const r of journee.ralentissements) {
-    const x = placeDe(r.debut), l = Math.max(4, placeDe(r.fin + 1) - x), actif = r === ralentissementA(moment());
-    c.fillStyle = teinte("--disque");
-    c.globalAlpha = actif ? .38 : .2; c.fillRect(x, 0, l, bas);
-    c.globalAlpha = 1; c.fillRect(x, 0, l, 3);
+    const x = placeDe(r.debut), l = Math.max(4, placeDe(r.fin + 1) - x);
+    c.fillStyle = T.braise;
+    c.globalAlpha = r === ralentissementA(moment()) ? .3 : .13; c.fillRect(x, 0, l, bas);
+    c.globalAlpha = 1; c.fillRect(x, 0, l, 2);
   }
-  // Une journée tient dans quelques centaines de points : chacun garde le pic de son intervalle.
-  const pas = Math.max(1, Math.ceil(2.5 * journee.cpu.length / L)), y = (v) => bas - 1 - (bas - 10) * v / 100;
-  const ligne = (serie, couleur, plein) => {
-    let trait = [];
-    const finir = () => {
-      if (!trait.length) return;
-      if (trait.length === 1) trait.push([trait[0][0] + 1.5, trait[0][1]]);
-      c.beginPath();
-      trait.forEach(([x, v], i) => (i ? c.lineTo(x, v) : c.moveTo(x, v)));
-      c.strokeStyle = couleur; c.lineWidth = 1.6; c.lineJoin = "round"; c.stroke();
-      if (plein) { c.lineTo(trait.at(-1)[0], bas); c.lineTo(trait[0][0], bas); c.closePath(); c.globalAlpha = .22; c.fillStyle = couleur; c.fill(); c.globalAlpha = 1; }
-      trait = [];
-    };
-    for (let i = 0; i < serie.length; i += pas) {
-      const vus = serie.slice(i, i + pas).filter((v) => v !== null);
-      if (vus.length) trait.push([placeDe(journee.debut + Math.min(serie.length - 1, i + pas / 2)), y(Math.max(...vus))]); else finir();
-    }
-    finir();
-  };
-  ligne(journee.ram, T.ram); ligne(journee.cpu, T.cpu, true);
-  const x = Math.max(1, Math.min(L - 1, placeDe(moment()))), v = valeurA("cpu", moment());
-  c.fillStyle = T.encre; c.globalAlpha = .9; c.fillRect(x - 1, 0, 2, bas); c.globalAlpha = 1;
-  if (v !== null) { c.beginPath(); c.arc(x, y(v), 4.5, 0, 7); c.fill(); }
+  // Une colonne de points résume une dizaine de minutes : elle garde leur pic.
+  const nombreColonnes = Math.floor(L / PAS), n = journee.cpu.length, colonnes = (serie) => Array.from({ length: nombreColonnes }, (_, k) => {
+    const vus = serie.slice(Math.floor(k * n / nombreColonnes), Math.max(1, Math.floor((k + 1) * n / nombreColonnes))).filter((v) => v !== null);
+    return [(k + .5) * L / nombreColonnes, vus.length ? Math.max(...vus) / 100 : null];
+  });
+  colonnesDePoints(c, colonnes(journee.cpu), bas, bas - 6);
+  ligneDePoints(c, colonnes(journee.ram), bas, bas - 6, T.ram);
+  repere(c, borner(placeDe(moment()), 1, L - 1), 0, bas, T.encre);
 }
 // Un ralentissement d'une minute ne fait qu'un pixel : la souris s'y accroche en passant à côté.
 function minuteSous(e) {

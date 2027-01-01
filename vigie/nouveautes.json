@@ -1,5 +1,18 @@
 [
   {
+    "version": "2.0",
+    "points": [
+      "Nouvelle allure : chaque composant de votre Mac devient un relief de pions en 3D, qui bouge en direct et réagit sous votre souris.",
+      "Les couleurs suivent la température : bleu au calme, puis blanc, puis braise quand ça chauffe.",
+      "Le processeur est un paysage en mouvement : vos cœurs de gauche à droite, et une rangée de pions par seconde.",
+      "Ailleurs, chaque application ou dossier occupe autant de pions qu'il prend de place. Survolez son nom dans une liste pour les voir se lever.",
+      "Tirez sur un relief pour le faire tourner. Cliquez pour ouvrir son détail.",
+      "Le panneau, l'icône de la barre des menus et celle de Vigie suivent le même dessin.",
+      "Préviens-moi quand c'est fini : cliquez sur la cloche d'une application, et une bulle vous avertit à la fin de son travail. Votre Mac reste éveillé jusque-là, capot ouvert.",
+      "Le Python fourni avec Xcode s'appelle enfin Python, et non plus Xcode."
+    ]
+  },
+  {
     "version": "1.13",
     "points": [
       "Ce qui vide la batterie : débranchez votre Mac, et Vigie estime ce que prend chaque application.",

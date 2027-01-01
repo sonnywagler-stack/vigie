@@ -1,44 +1,57 @@
-/* Une seule ambiance, de nuit : la lumière vient des liquides. */
+/* La fenêtre principale : une nuit froide, où seule la machine éclaire. */
 @font-face {
-  font-family: "Mona Sans";
-  src: url(mona-sans.woff2) format("woff2");
+  font-family: "Hubot Sans";
+  src: url(hubot-sans.woff2) format("woff2");
   font-weight: 200 900;
   font-stretch: 75% 125%;
 }
+@font-face {
+  font-family: "Hubot Sans";  /* ses chiffres viennent de sa sœur, Mona Sans : là, le zéro n'est pas barré */
+  src: url(mona-sans.woff2) format("woff2");
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  unicode-range: U+30-39;
+}
+@font-face {
+  font-family: "Doto";  /* des chiffres en points, comme le relief */
+  src: url(doto.woff2) format("woff2");
+  font-weight: 100 900;
+}
 :root {
   color-scheme: dark;
-  --fond: #16123d;
-  --fond2: #221c58;
-  --encre: #f5f3ff;
-  --encre2: #b9b2e0;
-  --trait: rgb(185 178 224 / .18);
-  --panneau: rgb(14 10 44 / .78);
-  --cpu: #3de8ff;
-  --ram: #ff6bb5;
-  --disque: #ffc53d;
-  --batterie: #b8f03c;
-  --net: #c9d2ff;
-  --souple: cubic-bezier(.3, 1.35, .5, 1);
+  --fond: #0a0e16;
+  --encre: #eef4fb;
+  --encre2: #95a3ba;
+  --trait: rgb(149 163 186 / .17);
+  --verre: rgb(21 28 42 / .66);
+  --touche: rgb(149 163 186 / .13);
+  --touche2: rgb(149 163 186 / .24);
+  /* Du froid au chaud : les teintes du relief. */
+  --bleu: #1268ff; --glace: #27b6ff; --givre: #c8f5ff; --ambre: #ff9a3c; --braise: #ff5a24;
+  --t-ram: #eef4fb; --t-envoye: #7d8ca6;
+  --doux: cubic-bezier(.2, .9, .25, 1);
+  --elan: cubic-bezier(.3, 1.3, .5, 1);
 }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
 body {
-  font: 13px/1.45 "Mona Sans", -apple-system, system-ui, sans-serif;
+  font: 13px/1.45 "Hubot Sans", -apple-system, system-ui, sans-serif;
   color: var(--encre);
+  word-spacing: .05em;
   cursor: default;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
 }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
-:focus-visible { outline: 2px solid var(--encre); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--glace); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 .voyant { flex: none; }
-.voyant path { fill: #5ee07a; }
-.voyant[data-niveau="attention"] path { fill: #ffc53d; }
-.voyant[data-niveau="critique"] path { fill: #ff6470; }
-.voyant .signe { fill: none !important; stroke: #16123d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.voyant path { fill: var(--glace); }
+.voyant[data-niveau="attention"] path { fill: var(--ambre); }
+.voyant[data-niveau="critique"] path { fill: var(--braise); }
+.voyant .signe { fill: none !important; stroke: var(--fond); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

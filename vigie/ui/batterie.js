@@ -37,21 +37,21 @@ function montrerEnergie(instant) {
 }
 $("#vers-batterie").onclick = () => montrerEnergie(null);
 
-// --- Le réservoir et ses gouttes -----------------------------------------------------
+// --- Le socle et ses groupes -----------------------------------------------------
 function niveauDecharge() {
   const d = dechargeVue(), p = pointMontre(), charge = p ? p[1] : d.en_cours && derniere.batterie ? derniere.batterie.pourcentage : d.a;
   niveau(BATTERIE, charge);
   texteBac("bat", pct(charge), p || !d.en_cours ? `à ${heure((p ? p[0] : d.fin) * 60)}` : etatBatterie(derniere.batterie));
 }
-function gouttesDecharge() {
+function groupesDecharge() {
   const d = dechargeVue(), p = pointMontre();
-  eau.definirGouttes(BATTERIE, p
-    ? p[4].filter(([, w]) => w >= .05).map(([i, w]) => ({ id: d.noms[i], nom: d.noms[i], valeur: watts(w), titre: d.noms[i], detail: `${watts(w)} à ${heure(p[0] * 60)}`, taille: w / Math.max(p[2], 1) * .8 }))
-    : d.parts.filter((x) => x.genre === "app").map((x) => ({ id: x.nom, nom: x.nom, valeur: partDe(x), titre: x.nom, detail: `Environ ${partDe(x)} de la batterie, ${watts(x.watts)} en moyenne`, taille: x.points / Math.max(d.utilise, 1) * .8 })));
+  relief.definirGroupes(BATTERIE, p
+    ? p[4].filter(([, w]) => w >= .05).map(([i, w]) => ({ id: d.noms[i], nom: d.noms[i], valeur: watts(w), titre: d.noms[i], detail: `${watts(w)} à ${heure(p[0] * 60)}`, part: w / Math.max(p[2], 1) * p[1] / 100 }))
+    : d.parts.filter((x) => x.genre === "app").map((x) => ({ id: x.nom, nom: x.nom, valeur: partDe(x), titre: x.nom, detail: `Environ ${partDe(x)} de la batterie, ${watts(x.watts)} en moyenne`, part: x.points / Math.max(d.utilise, 1) * relief.socles[BATTERIE].niveau / 100 })));
 }
-function gouttesBatterie(m) {
+function groupesBatterie(m) {
   const total = Math.max(6, Math.abs(m.batterie?.watts ?? 0));
-  eau.definirGouttes(BATTERIE, (m.batterie?.partage?.apps ?? []).slice(0, 4).filter((a) => a.watts >= .1).map((a) => ({ id: a.nom, nom: a.nom, valeur: watts(a.watts), titre: a.nom, detail: `${watts(a.watts)} pris à la batterie`, taille: Math.min(1, a.watts / total) * .6 })));
+  relief.definirGroupes(BATTERIE, (m.batterie?.partage?.apps ?? []).slice(0, 4).filter((a) => a.watts >= .1).map((a) => ({ id: a.nom, nom: a.nom, valeur: watts(a.watts), titre: a.nom, detail: `${watts(a.watts)} pris à la batterie`, part: Math.min(1, a.watts / total) * (m.batterie?.pourcentage ?? 0) / 100 })));
 }
 
 // --- La page ----------------------------------------------------------------------------
@@ -104,7 +104,7 @@ function dessinerPoint() {
   $("#en-quand").textContent = p ? `À ${heure(p[0] * 60)} : ${watts(p[2])}${w >= .1 ? `, dont ${watts(w)} pour ${d.noms[i]}` : ""}` : `${watts(d.watts)} en moyenne`;
   for (const [k, v] of Object.entries({ "aria-valuemin": 0, "aria-valuemax": d.points.length - 1, "aria-valuenow": pointVise ?? d.points.length - 1, "aria-valuetext": $("#en-quand").textContent })) toileBatterie.setAttribute(k, v);
   classer();
-  if (derniere) { gouttesDecharge(); dessinerBacs(derniere); }
+  if (derniere) { groupesDecharge(); dessinerBacs(derniere); }
   tracerDecharge();
 }
 
@@ -119,17 +119,12 @@ function placerPoints(points, L) {
   return trou;
 }
 function tracerDecharge() {
-  const points = pointsVus(), c = toileBatterie.getContext("2d"), D = devicePixelRatio, L = toileBatterie.clientWidth, H = toileBatterie.clientHeight, bas = H - MARGE_BATTERIE;
-  if (!L || !points.length) return;
-  if (toileBatterie.width !== Math.round(L * D) || toileBatterie.height !== Math.round(H * D)) { toileBatterie.width = L * D; toileBatterie.height = H * D; }
-  c.setTransform(D, 0, 0, D, 0, 0);
-  c.clearRect(0, 0, L, H);
-  c.font = `11px ${getComputedStyle(document.body).fontFamily}`;
+  const points = pointsVus();
+  if (!toileBatterie.clientWidth || !points.length) return;
+  const { c, L, H } = preparer(toileBatterie), bas = H - MARGE_BATTERIE, haut = 16;
   const trou = placerPoints(points, L), pic = Math.max(...points.map((p) => p[2])), max = [5, 10, 15, 20, 30, 50, 80, 120, 200, 400].find((v) => v >= pic) ?? pic;
-  const haut = 16, y = (w) => bas - 1 - (bas - 1 - haut) * w / max;
-  c.fillStyle = "rgb(185 178 224 / .14)";
-  c.fillRect(0, haut, L, 1); c.fillRect(0, bas, L, 1);
-  c.fillStyle = teinte("--encre2"); c.fillText(`${max} W`, 0, haut - 5);
+  c.fillStyle = T.trait; c.fillRect(0, haut - 1, L, 1);
+  c.fillStyle = T.encre2; c.fillText(`${max} W`, 0, haut - 6);
   // Une heure tous les 110 pixels environ, celle de la minute qui s'y trouve.
   let libre = 0;
   for (let x = 0; x < L; x += 110) {
@@ -140,34 +135,15 @@ function tracerDecharge() {
   }
   points.forEach((p, i) => {
     if (!i || !p[3]) return;
-    c.fillStyle = "rgb(185 178 224 / .16)";
+    c.fillStyle = T.trait;
     c.beginPath(); c.roundRect(placesBatterie[i] - trou + 3, haut, Math.max(2, trou - 6), bas - haut, 4); c.fill();
   });
-  const pas = Math.max(1, Math.ceil(2.5 * points.length / L)), couleur = teinte("--t-batterie");
-  let trait = [];
-  const finir = () => {
-    if (!trait.length) return;
-    if (trait.length === 1) trait.push([trait[0][0] + 1.5, trait[0][1]]);
-    c.beginPath();
-    trait.forEach(([x, v], i) => (i ? c.lineTo(x, v) : c.moveTo(x, v)));
-    c.strokeStyle = couleur; c.lineWidth = 1.8; c.lineJoin = "round"; c.stroke();
-    c.lineTo(trait.at(-1)[0], bas); c.lineTo(trait[0][0], bas); c.closePath(); c.globalAlpha = .2; c.fillStyle = couleur; c.fill(); c.globalAlpha = 1;
-    trait = [];
-  };
-  for (let i = 0; i < points.length;) {
-    if (i && points[i][3]) finir();
-    let j = i + 1;
-    while (j < points.length && j < i + pas && !points[j][3]) j++;
-    const vus = points.slice(i, j);
-    trait.push([(placesBatterie[i] + placesBatterie[j - 1]) / 2, y(vus.reduce((s, p) => s + p[2], 0) / vus.length)]);
-    i = j;
-  }
-  finir();
+  // Les minutes qui tombent sur la même colonne de points y donnent leur moyenne.
+  const colonnes = new Map();
+  points.forEach((p, i) => { const k = Math.floor(placesBatterie[i] / PAS), [s, n] = colonnes.get(k) ?? [0, 0]; colonnes.set(k, [s + p[2], n + 1]); });
+  colonnesDePoints(c, [...colonnes].map(([k, [s, n]]) => [(k + .5) * PAS, s / n / max]), bas, bas - haut);
   const p = pointMontre();
-  if (!p) return;
-  const x = Math.max(1, Math.min(L - 1, placesBatterie[points.indexOf(p)]));
-  c.fillStyle = T.encre; c.globalAlpha = .9; c.fillRect(x - 1, haut, 2, bas - haut); c.globalAlpha = 1;
-  c.beginPath(); c.arc(x, y(p[2]), 4.5, 0, 7); c.fill();
+  if (p) repere(c, borner(placesBatterie[points.indexOf(p)], 1, L - 1), haut, bas, T.encre);
 }
 const viserPoint = (i) => { if (i !== pointVise) { pointVise = i; dessinerPoint(); } };
 toileBatterie.addEventListener("pointermove", (e) => {

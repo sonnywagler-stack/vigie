@@ -6,7 +6,7 @@ const ejectes = new Set();
 
 const externeVu = () => (vue === "stockage" ? externes.find((d) => d.id === choisi) : null) ?? null;
 const remplissage = (d) => (d.total ? 100 * (1 - d.disponible / d.total) : 0);
-const gouttesExternes = () => { const d = externeVu(), a = analyses.get(d.id); return a?.lignes ? gouttesDe(a.lignes, d.total) : []; };
+const groupesExternes = () => { const d = externeVu(), a = analyses.get(d.id); return a?.lignes ? groupesDe(a.lignes, d.total) : []; };
 
 /** Reçoit chaque seconde les disques branchés. Ne redessine le choix que s'il change. */
 function suivreExternes(liste = []) {
@@ -35,7 +35,7 @@ function choisirDisque(id) {
     dessinerLieux($("#ex-lieux"), a.lignes);
     dessinerFichiers($("#ex-fichiers"), a.fichiers, "Aucun fichier de plus de 200 Mo sur ce disque.", !externes.find((d) => d.id === id)?.lecture_seule);
   }
-  gouttesDisque();
+  groupesDisque();
   if (vue === "stockage" && derniere) { dessinerStockage(derniere); dessinerBacs(derniere); }
 }
 
@@ -67,7 +67,7 @@ $("#ex-analyser").onclick = async () => {
       const e = await api().etat_disque();
       if (e.etat === "en_cours") {
         Object.assign(analyse, { avance: e.avance, dossier: e.dossier });
-        if (externeVu()?.id === d.id) { dessinerExterne(); eau.eclabousser(DISQUE, eau.bacs[DISQUE].l * Math.random(), .3); }
+        if (externeVu()?.id === d.id) { dessinerExterne(); relief.onde(DISQUE, .5); }
         await new Promise((r) => setTimeout(r, 400));
         continue;
       }

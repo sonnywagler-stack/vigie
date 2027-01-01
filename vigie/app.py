@@ -16,6 +16,7 @@ from vigie.applications import Applications
 from vigie.bilan import Bilan
 from vigie.causes import Causes
 from vigie.energie import Energie
+from vigie.suivi import Suivi
 from vigie.disques import Disques
 from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
@@ -31,9 +32,10 @@ DONNEES = os.path.expanduser(
     "~/Library/Application Support/Vigie" if MAC else "~/.local/share/vigie")
 AGENT = os.path.expanduser("~/Library/LaunchAgents/fr.vigie.demarrage.plist")
 WIDGET = (344, 490)
-RESERVOIRS = ("cpu", "ram", "disque", "batterie")
+FOND = "#0A0E16"  # celui de la page, `--fond` dans commun.css
+SOCLES = ("cpu", "ram", "disque", "batterie")
 ONGLETS = ("bilan", "stockage", "applications", "nettoyage")
-CAPSULES = ("cpu", "ram", "disque", "batterie", "net")
+COMPOSANTS = ("cpu", "ram", "disque", "batterie", "net")
 MENUS = {
     "global.quit": "Quitter", "global.cancel": "Annuler",
     "cocoa.menu.about": "À propos de", "cocoa.menu.view": "Présentation",
@@ -81,6 +83,8 @@ class Preferences:
             "lundi": True, "semaine": None, "acces": None,
             # Annoncer les nouvelles versions, et la dernière déjà annoncée.
             "versions": True, "annoncee": None,
+            # Pendant qu'une application est suivie : ne pas dormir. À la fin : un son.
+            "eveil": True, "son": True,
             "montage": [],  # disques externes où chercher aussi les caches de montage
             "oublies": 6}  # mois sans servir avant qu'un fichier compte comme oublié
         try:
@@ -109,7 +113,7 @@ class Pont:
 
     def mesures(self):
         m = self._v.collecteur.instantane()
-        return m and dict(m, version_prete=self._v.version_prete(),
+        return m and dict(m, version_prete=self._v.version_prete(), suivi=self._v.etat_suivi(),
                           externes=self._v.disques.fiches(self._v.prefs["montage"]))
 
     def machine(self):
@@ -240,7 +244,7 @@ class Pont:
         self._v.epingler(bool(actif))
 
     def details(self, cle):
-        return self._v.collecteur.details(cle if cle in CAPSULES else None)
+        return self._v.collecteur.details(cle if cle in COMPOSANTS else None)
 
     def historique(self, champs, minutes):
         connus = [c for c in champs if c in Journal.CHAMPS]
@@ -277,6 +281,12 @@ class Pont:
         """Demande à une application de se fermer. Elle peut proposer d'enregistrer."""
         return self._v.quitter_application(str(nom))
 
+    def suivre(self, nom, actif):
+        """Prévenir quand une application aura fini, ou ne plus s'en occuper."""
+        suivi = self._v.suivi
+        fait = suivi.suivre(str(nom)) if actif else suivi.arreter(str(nom))
+        return {"fait": bool(fait), "suivi": self._v.etat_suivi()}
+
     def quitter_vigie(self):
         self._v.tout_quitter()
 
@@ -285,7 +295,7 @@ class Pont:
         return self._v.icone(str(nom))
 
     def ouvrir(self, destination=None):
-        self._v.ouvrir(destination if destination in RESERVOIRS + ONGLETS + ("version",)
+        self._v.ouvrir(destination if destination in SOCLES + ONGLETS + ("version",)
                        else None)
 
     def version(self):
@@ -309,7 +319,9 @@ class Vigie:
         self.bilan.amorcer(journal.minutes(), disque.f_blocks * disque.f_frsize)
         self.causes = Causes(os.path.join(DONNEES, "causes.json"), coeurs=psutil.cpu_count())
         self.energie = Energie(os.path.join(DONNEES, "energie.json"))
-        self.collecteur = Collecteur(journal, self.bilan, self.causes, self.energie)
+        self.suivi, self._eveil = Suivi(), None
+        self.collecteur = Collecteur(journal, self.bilan, self.causes, self.energie, self.suivi)
+        self.collecteur.abonner(self._veiller)
         self.collecteur.abonner(self._relever)
         self.collecteur.abonner(self._guetter_version)
         self._releve_apres = time.time() + 600  # laisse le Mac démarrer tranquille
@@ -334,7 +346,7 @@ class Vigie:
         self.principale = webview.create_window(
             "Vigie", html=page("index.html"), js_api=pont,
             width=1120, height=780, min_size=(860, 620), hidden=discret,
-            background_color="#221C58")
+            background_color=FOND)
         self.widget = webview.create_window(
             "Widget Vigie", html=page("widget.html"), js_api=pont,
             width=WIDGET[0], height=WIDGET[1], min_size=WIDGET, resizable=False,
@@ -408,12 +420,12 @@ class Vigie:
 
     def regler(self, cle, valeur):
         if cle in ("barre", "alertes"):
-            valeur = [c for c in CAPSULES if c in valeur]
+            valeur = [c for c in COMPOSANTS if c in valeur]
             if cle == "barre" and not valeur:
                 return  # une icône vide serait introuvable
         elif cle == "chiffre":
-            valeur = valeur if valeur in CAPSULES else None
-        elif cle in ("couleur", "raccourci", "lundi", "versions"):
+            valeur = valeur if valeur in COMPOSANTS else None
+        elif cle in ("couleur", "raccourci", "lundi", "versions", "eveil", "son"):
             valeur = bool(valeur)
             if cle == "versions":
                 self._version_apres = 0  # réactivée : la réponse doit venir tout de suite
@@ -456,6 +468,30 @@ class Vigie:
             return None
         from vigie import barre
         return barre.icone_application(dossier, 64)
+
+    # --- Prévenir quand une application a fini ------------------------------
+
+    def etat_suivi(self):
+        return dict(self.suivi.etat(), eveil=self.prefs["eveil"], son=self.prefs["son"])
+
+    def _veiller(self, m):
+        """Retient la mise en veille du Mac tant qu'un travail suivi est en cours.
+
+        L'écran peut s'éteindre, et fermer le capot endort toujours le Mac. Presque à plat,
+        la batterie passe avant. Si Vigie s'arrête, macOS lève lui-même la consigne.
+        """
+        b = m["batterie"]
+        a_plat = b and not b["secteur"] and b["pourcentage"] <= 10
+        voulu = self.prefs["eveil"] and not a_plat and self.suivi.occupe()
+        if not MAC or voulu == (self._eveil is not None):
+            return
+        from Foundation import NSActivityUserInitiated, NSProcessInfo
+        if voulu:
+            self._eveil = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
+                NSActivityUserInitiated, "Vigie attend la fin d'un travail")
+        else:
+            NSProcessInfo.processInfo().endActivity_(self._eveil)
+            self._eveil = None
 
     def quitter(self):
         self._quitte = True

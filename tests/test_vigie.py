@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from vigie import (VERSION, applications, bilan, causes, doublons, energie, maj, mesures, nettoyage,  # noqa: E402
-                   disques, montage, oublies, restes)
+                   disques, montage, oublies, restes, suivi)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
 Pages free:                               10000.
@@ -84,6 +84,13 @@ class Lecture(unittest.TestCase):
                          "SandboxHelper")
         self.assertEqual(mesures.application("/usr/bin/x", "com.apple.WebKit.GPU")[0], "Pages web")
         self.assertEqual(mesures.application(None, "python3.11")[0], "python3.11")
+        xcode = "/Applications/Xcode_26.6.app"
+        python = (xcode + "/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9"
+                  "/Resources/Python.app")
+        self.assertEqual(mesures.application(python + "/Contents/MacOS/Python", "Python"),
+                         ("Python", python))
+        self.assertEqual(mesures.application(xcode + "/Contents/MacOS/Xcode", "Xcode"),
+                         ("Xcode_26.6", xcode))
 
     def test_debits_par_application(self):
         """Les deux formats de nettop, avec ou sans colonne d'heure."""
@@ -824,6 +831,213 @@ class CeQuiVideLaBatterie(unittest.TestCase):
         self.assertEqual(len(points), len(serie["valeurs"]["batterie"]))
         self.assertIsNone(points[0])
         self.assertEqual(points[-2][0][0], "Google Chrome")
+
+
+class PrevenirALaFin(unittest.TestCase):
+    """Des processus simulés, lus toutes les trois secondes comme dans Vigie."""
+
+    def setUp(self):
+        self.heure = [1.7e9]
+        self.s = suivi.Suivi(lambda: self.heure[0])
+        self.procs, self.parents = {}, {}  # pid: (application, % d'un cœur)
+        self.logiciels = {"Final Cut Pro": "/Applications/Final Cut Pro.app",
+                          "Python": "/opt/homebrew/Python.framework/Resources/Python.app"}
+
+    def vivre(self, secondes, **_):
+        """Laisse passer le temps. Renvoie la première fin : (après combien de secondes, fin)."""
+        debut, vue = self.heure[0], None
+        while self.heure[0] < debut + secondes:
+            self.heure[0] += 3
+            self.s.lire([{"pid": p, "nom": n, "cpu": c, "memoire": 1}
+                         for p, (n, c) in self.procs.items()],
+                        {p: n for p, (n, _) in self.procs.items()},
+                        {n: d for n, d in self.logiciels.items()
+                         if n in [x for x, _ in self.procs.values()]}, self.parents.get)
+            nouvelles = self.s.nouvelles()
+            if nouvelles and not vue:
+                vue = self.heure[0] - debut, nouvelles[0]
+        return vue
+
+    def suivre(self, nom):
+        self.vivre(3)
+        self.assertTrue(self.s.suivre(nom))
+
+    def test_une_commande_s_arrete(self):
+        self.procs = {5: ("ffmpeg", 640), 6: ("Safari", 20)}
+        self.suivre("ffmpeg")
+        self.assertIsNone(self.vivre(600))
+        self.assertTrue(self.s.occupe())
+        del self.procs[5]
+        fini = self.heure[0]
+        apres, fin = self.vivre(60)
+        self.assertLessEqual(apres, 27)
+        self.assertEqual(fin["comment"], "terminee")
+        self.assertAlmostEqual(fin["fin"], fini, delta=4)
+        titre, detail = suivi.annoncer([fin])
+        self.assertEqual(titre, "ffmpeg a terminé")
+        self.assertRegex(detail, r"^À \d\d:\d\d, après 10 min de suivi\.$")
+        self.assertFalse(self.s.occupe())
+        self.assertIsNone(self.vivre(60))  # une seule annonce
+
+    def test_export_dans_un_logiciel_qui_reste_ouvert(self):
+        self.procs = {5: ("Final Cut Pro", 420)}
+        self.suivre("Final Cut Pro")
+        for _ in range(20):  # un export n'est pas régulier
+            self.procs[5] = ("Final Cut Pro", 420)
+            self.assertIsNone(self.vivre(90))
+            self.procs[5] = ("Final Cut Pro", 12)
+            self.assertIsNone(self.vivre(30))
+        self.procs[5] = ("Final Cut Pro", 420)
+        self.vivre(60)
+        self.procs[5], fini = ("Final Cut Pro", 7), self.heure[0]
+        apres, fin = self.vivre(200)
+        self.assertLessEqual(apres, 96)
+        self.assertEqual(fin["comment"], "calme")
+        self.assertAlmostEqual(fin["fin"], fini, delta=6)
+        self.assertEqual(suivi.annoncer([fin])[0], "Final Cut Pro semble avoir fini")
+        self.assertIn("Au calme depuis", suivi.annoncer([fin])[1])
+
+    def test_export_confie_a_la_puce(self):
+        """Avec l'encodeur matériel, le processeur travaille peu : tout est relatif."""
+        self.procs = {5: ("Final Cut Pro", 28)}
+        self.suivre("Final Cut Pro")
+        self.assertIsNone(self.vivre(400))
+        self.procs[5] = ("Final Cut Pro", 2)
+        self.assertLessEqual(self.vivre(200)[0], 60)
+
+    def test_suivie_avant_de_commencer(self):
+        self.procs = {5: ("Final Cut Pro", 3)}
+        self.suivre("Final Cut Pro")
+        self.assertIsNone(self.vivre(900))
+        self.assertEqual(self.s.etat()["apps"][0]["etat"], "attente")
+        self.assertFalse(self.s.occupe())  # attendre n'empêche pas le Mac de dormir
+        self.procs[5] = ("Final Cut Pro", 150)  # un menu qui s'ouvre
+        self.vivre(6)
+        self.procs[5] = ("Final Cut Pro", 3)
+        self.assertIsNone(self.vivre(300))
+        self.procs[5] = ("Final Cut Pro", 300)
+        self.assertIsNone(self.vivre(120))
+        self.assertEqual(self.s.etat()["apps"][0]["etat"], "travail")
+        self.procs[5] = ("Final Cut Pro", 3)
+        self.assertEqual(self.vivre(120)[1]["comment"], "calme")
+
+    def test_logiciel_ferme(self):
+        self.procs = {5: ("Final Cut Pro", 200), 6: ("Final Cut Pro", 5), 7: ("Safari", 1)}
+        self.suivre("Final Cut Pro")
+        del self.procs[5]
+        self.assertIsNone(self.vivre(20))
+        del self.procs[6]
+        self.assertEqual(suivi.annoncer([self.vivre(30)[1]])[0], "Final Cut Pro s'est fermé")
+
+    def test_script_qui_enchaine_les_commandes(self):
+        """ffmpeg lancé dix fois par un script Python, qui réfléchit entre deux vidéos."""
+        self.procs = {50: ("Python", 2)}
+        self.parents = {n: (50, "Python") for n in range(100, 110)}
+        for n in range(100, 110):
+            self.procs[n] = ("ffmpeg", 500)
+            if n == 100:
+                self.suivre("ffmpeg")
+            self.assertIsNone(self.vivre(60))
+            del self.procs[n]
+            self.assertIsNone(self.vivre(150))
+        self.procs = {7: ("Safari", 1)}
+        self.assertEqual(self.vivre(30)[1]["comment"], "terminee")
+
+    def test_script_qui_fait_ensuite_autre_chose(self):
+        self.procs = {50: ("Python", 90), 51: ("ffmpeg", 500)}
+        self.parents = {51: (50, "python3.11")}
+        self.suivre("ffmpeg")
+        self.vivre(300)
+        del self.procs[51]
+        fini = self.heure[0]
+        apres, fin = self.vivre(600)
+        self.assertEqual(fin["comment"], "calme")
+        self.assertAlmostEqual(apres, 300, delta=20)
+        self.assertAlmostEqual(fin["fin"], fini, delta=4)
+
+    def test_lance_depuis_le_terminal(self):
+        """Le terminal qui a lancé la commande, lui, reste ouvert."""
+        self.procs = {40: ("zsh", 0), 51: ("ffmpeg", 500)}
+        self.parents = {51: (40, "zsh")}
+        self.suivre("ffmpeg")
+        self.vivre(30)
+        del self.procs[51]
+        self.assertLessEqual(self.vivre(60)[0], 27)
+
+    def test_serveur_python_a_cote_du_script(self):
+        self.procs = {20: ("Python", .4), 21: ("Python", 98)}
+        self.suivre("Python")
+        self.assertIsNone(self.vivre(120))
+        del self.procs[21]
+        self.assertEqual(self.vivre(60)[1]["comment"], "terminee")
+
+    def test_script_qui_attend_le_reseau(self):
+        """Il ne travaille jamais vraiment : seul son arrêt compte."""
+        self.procs = {21: ("Python", 1), 7: ("Safari", 1)}
+        self.suivre("Python")
+        self.assertIsNone(self.vivre(3600))
+        del self.procs[21]
+        self.assertEqual(self.vivre(60)[1]["comment"], "terminee")
+
+    def test_mac_endormi_ou_lecture_ratee(self):
+        self.procs = {5: ("Final Cut Pro", 300)}
+        self.suivre("Final Cut Pro")
+        self.vivre(120)
+        self.procs[5] = ("Final Cut Pro", 2)
+        self.vivre(12)
+        self.heure[0] += 3600  # le Mac dort : ce n'est pas une heure de calme
+        self.procs[5] = ("Final Cut Pro", 300)
+        self.assertIsNone(self.vivre(60))
+        procs, self.procs = self.procs, {}
+        self.assertIsNone(self.vivre(60))
+        self.procs = procs
+        self.assertIsNone(self.vivre(60))
+
+    def test_choix(self):
+        self.procs = {n: ("app%d" % n, 50) for n in range(8)}
+        self.procs[20] = ("Noyau de macOS", 50)
+        self.vivre(3)
+        self.assertFalse(self.s.suivre("Noyau de macOS"))
+        self.assertFalse(self.s.suivre("inconnue"))
+        self.assertEqual([self.s.suivre("app%d" % n) for n in range(7)], [True] * 5 + [False] * 2)
+        self.assertTrue(self.s.suivre("app1"))  # déjà suivie : rien ne recommence
+        self.s.arreter("app1")
+        self.assertTrue(self.s.suivre("app6"))
+        self.assertNotIn("app1", [a["nom"] for a in self.s.etat()["apps"]])
+        self.vivre(25 * 3600)
+        self.assertEqual(self.s.etat()["apps"], [])  # oubliées après un jour, sans annonce
+        self.assertEqual(self.s.etat()["finies"], [])
+
+    def test_fins_affichees_puis_effacees(self):
+        self.procs = {1: ("ffmpeg", 200), 2: ("HandBrakeCLI", 200), 3: ("Safari", 1)}
+        self.suivre("ffmpeg")
+        self.s.suivre("HandBrakeCLI")
+        self.vivre(60)
+        del self.procs[1], self.procs[2]
+        for _ in range(8):
+            self.heure[0] += 3
+            self.s.lire([{"pid": 3, "nom": "Safari", "cpu": 1}], {3: "Safari"}, {}, {}.get)
+        fins = self.s.nouvelles()
+        titre, detail = suivi.annoncer(fins, str.upper)
+        self.assertEqual(titre, "2 applications ont fini")
+        self.assertRegex(detail, r"^FFMPEG à \d\d:\d\d, HANDBRAKECLI à \d\d:\d\d$")
+        self.vivre(7200)  # personne devant l'écran : elles restent
+        etat = self.s.etat()
+        self.assertEqual([f["titre"] for f in etat["finies"]],
+                         ["HandBrakeCLI a terminé", "ffmpeg a terminé"])
+        json.dumps(etat)
+        self.s.arreter("ffmpeg")
+        self.s.vues()
+        self.vivre(300)
+        self.assertEqual(len(self.s.etat()["finies"]), 1)
+        self.vivre(330)
+        self.assertEqual(self.s.etat()["finies"], [])
+
+    def test_parent_d_un_processus(self):
+        pid, nom = mesures.Collecteur._parent(os.getpid())
+        self.assertEqual(pid, os.getppid())
+        self.assertTrue(nom)
+        self.assertIsNone(mesures.Collecteur._parent(2 ** 22 + 12345))
 
 
 class Desinstallation(unittest.TestCase):

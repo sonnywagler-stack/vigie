@@ -14,7 +14,7 @@ import Quartz
 from PyObjCTools import AppHelper
 from webview.platforms import cocoa
 
-from vigie import VERSION, mesures, raccourci
+from vigie import VERSION, mesures, raccourci, suivi
 
 RAYON = 26          # arrondi du panneau
 ECART = 7           # entre la barre des menus et le panneau
@@ -40,16 +40,16 @@ def sans_mouvement():
 
 
 class VueIcone(AppKit.NSView):
-    """Un réservoir miniature par capsule choisie dans les réglages.
+    """Deux colonnes de points par repère choisi dans les réglages : le relief, en miniature.
 
     Vigie donne seulement les niveaux. Le mouvement est confié à Core Animation,
     donc à la carte graphique : il ne coûte presque rien.
     """
 
-    TUBE, PAS, HAUT = 5.0, 7.5, 15.0
+    TUBE, PAS, HAUT = 5.5, 9.0, 15.0
     ALERTES = {"attention": "systemOrangeColor", "critique": "systemRedColor"}
-    TEINTES = {"cpu": 0x1F8BFF, "ram": 0xDB45E8, "disque": 0xFF7A33, "batterie": 0x22C985,
-               "net": 0x8B97FF}
+    TEINTES = {"cpu": 0x1F7DFF, "ram": 0x27B6FF, "disque": 0xFF9A3C, "batterie": 0x35CFE6,
+               "net": 0x8FA0BC}
     MODELES = {"disque": "888 Go", "net": "↓ 88,8 Mo/s"}
     texte = None
 
@@ -71,11 +71,12 @@ class VueIcone(AppKit.NSView):
         for i in range(len(cles)):
             tube = Quartz.CALayer.layer()
             tube.setFrame_(((i * self.PAS, 0), (self.TUBE, self.HAUT)))
-            tube.setCornerRadius_(self.TUBE / 2)
-            tube.setMasksToBounds_(True)
+            pions = Quartz.CAShapeLayer.layer()
+            pions.setPath_(self._pions())
+            pions.setContentsScale_(2)
+            tube.setMask_(pions)
             eau = Quartz.CAShapeLayer.layer()
-            eau.setPath_(self._vague())
-            eau.setContentsScale_(2)
+            eau.setPath_(Quartz.CGPathCreateWithRect(((0, -self.HAUT), (self.TUBE, self.HAUT)), None))
             eau.setPosition_((0, 0))
             tube.addSublayer_(eau)
             self.layer().addSublayer_(tube)
@@ -85,7 +86,7 @@ class VueIcone(AppKit.NSView):
 
     @objc.python_method
     def ecrire(self, texte, cle):
-        """Écrit un chiffre à droite des capsules, ou rien. Renvoie la largeur totale.
+        """Écrit un chiffre à droite des repères, ou rien. Renvoie la largeur totale.
 
         Sa place est fixe : un chiffre qui change ne doit pas déplacer les icônes voisines.
         """
@@ -114,20 +115,18 @@ class VueIcone(AppKit.NSView):
         if alerte:
             return getattr(AppKit.NSColor, self.ALERTES[alerte])()
         if not self.couleur:
-            return AppKit.NSColor.labelColor()
+            return AppKit.NSColor.labelColor().colorWithAlphaComponent_(1)
         t = self.TEINTES[cle]
         return AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(
             (t >> 16) / 255, (t >> 8 & 255) / 255, (t & 255) / 255, 1)
 
     @objc.python_method
-    def _vague(self):
-        """Une bande d'eau plus large que le tube, dont le dessus ondule."""
+    def _pions(self):
+        """Deux colonnes de cinq points, larges de cinq pixels Retina et séparés d'un seul."""
         chemin = Quartz.CGPathCreateMutable()
-        Quartz.CGPathMoveToPoint(chemin, None, -2 * self.PAS, -self.HAUT * 2)
-        for x in range(-15, 16):
-            Quartz.CGPathAddLineToPoint(chemin, None, x, 0.9 * math.sin(2 * math.pi * x / 10))
-        Quartz.CGPathAddLineToPoint(chemin, None, 15, -self.HAUT * 2)
-        Quartz.CGPathCloseSubpath(chemin)
+        for x in (0, 3):
+            for rang in range(5):
+                Quartz.CGPathAddRoundedRect(chemin, None, ((x, 3 * rang), (2.5, 2.5)), 1, 1)
         return chemin
 
     @objc.python_method
@@ -138,7 +137,7 @@ class VueIcone(AppKit.NSView):
         def peindre():
             for cle, tube, eau, alerte in zip(self.cles, self.tubes, self.eaux, self.alertes):
                 couleur = self._teinte(cle, alerte)
-                tube.setBackgroundColor_(couleur.colorWithAlphaComponent_(0.28).CGColor())
+                tube.setBackgroundColor_(couleur.colorWithAlphaComponent_(0.3).CGColor())
                 eau.setFillColor_(couleur.CGColor())
         self.effectiveAppearance().performAsCurrentDrawingAppearance_(peindre)
 
@@ -150,7 +149,7 @@ class VueIcone(AppKit.NSView):
             self.colorer()
         calme = sans_mouvement()
         for i, v in enumerate(valeurs):
-            y = max(1.4, min(1, v) * self.HAUT)
+            y = max(2.5, min(1, v) * self.HAUT)  # le premier point reste allumé
             if abs(y - self.niveaux[i]) < 0.45:
                 continue
             self.niveaux[i] = y
@@ -167,13 +166,6 @@ class VueIcone(AppKit.NSView):
                 montee.setDamping_(9)
                 montee.setDuration_(montee.settlingDuration())
                 eau.addAnimation_forKey_(montee, "niveau")
-                houle = Quartz.CABasicAnimation.animationWithKeyPath_("position.x")
-                houle.setFromValue_(-10)
-                houle.setToValue_(0)
-                houle.setDuration_(1.8)
-                houle.setTimingFunction_(
-                    Quartz.CAMediaTimingFunction.functionWithName_("easeOut"))
-                eau.addAnimation_forKey_(houle, "houle")
             Quartz.CATransaction.commit()
 
 
@@ -287,7 +279,7 @@ class Panneau:
     def _poser_verre(self, web):
         poser_verre(self.n, web, RAYON)
         # Ce panneau n'est jamais la fenêtre active : sans cette zone, macOS ne lui
-        # transmettrait pas les mouvements de la souris, et le liquide resterait inerte.
+        # transmettrait pas les mouvements de la souris, et le relief resterait inerte.
         web.addTrackingArea_(AppKit.NSTrackingArea.alloc().initWithRect_options_owner_userInfo_(
             web.bounds(), AppKit.NSTrackingMouseMoved | AppKit.NSTrackingMouseEnteredAndExited
             | AppKit.NSTrackingActiveAlways | AppKit.NSTrackingInVisibleRect, web, None))
@@ -389,16 +381,19 @@ class Bulle:
     def __init__(self, cliquee):
         self._cliquee = cliquee
         self._numero = 0
-        self.n = None
+        self.n = self.cle = self._attendre = None
 
     # niveau: (symbole, couleur)
     SIGNES = dict({n: ("exclamationmark.triangle.fill", c) for n, c in VueIcone.ALERTES.items()},
                   bilan=("chart.bar.fill", "controlAccentColor"),
-                  version=("arrow.down.circle.fill", "controlAccentColor"))
+                  version=("arrow.down.circle.fill", "controlAccentColor"),
+                  fin=("checkmark.circle.fill", "systemGreenColor"))
 
-    def montrer(self, bouton, niveau, titre, detail, cle):
+    def montrer(self, bouton, niveau, titre, detail, cle, attendre=None):
+        """`attendre` : la bulle reste jusqu'à ce que quelqu'un soit là, puis l'appelle."""
         self.fermer()
         self._numero += 1
+        self.cle, self._attendre = cle, attendre
         textes = []
         for texte, taille, gras, couleur in (
                 (titre, 13, AppKit.NSFontWeightSemibold, AppKit.NSColor.labelColor()),
@@ -452,8 +447,16 @@ class Bulle:
         AppHelper.callLater(self.DUREE, self._expirer, self._numero)
 
     def _expirer(self, numero):
-        if numero == self._numero:  # une bulle plus récente garde son propre délai
-            self.fermer()
+        if numero != self._numero or not self.ouverte():
+            return  # une bulle plus récente garde son propre délai
+        if self._attendre:
+            ici = present()
+            if ici:
+                self._attendre()
+                self._attendre = None
+            AppHelper.callLater(self.DUREE if ici else 2, self._expirer, numero)
+            return
+        self.fermer()
 
     def ouverte(self):
         return bool(self.n and self.n.isVisible())
@@ -503,8 +506,8 @@ class BarreMenus(AppKit.NSObject):
         self.panneau = Panneau(_vigie.widget)
         self.panneau.sortie = lambda: bouton.highlight_(False)
         self.veilleur = mesures.Veilleur(_vigie.prefs["signalees"])
-        self.bulle = Bulle(lambda cle: _vigie.ouvrir_ailleurs(cle) if cle in ("bilan", "version")
-                           else self.deplier(cle))
+        self.bulle = Bulle(self._suite)
+        self._fins, self._annoncees = [], []  # applications suivies qui ont fini
         self._annonce_apres = 0
         self._cachee, self.vue = 0, None
         self.appliquer("raccourci")
@@ -528,7 +531,7 @@ class BarreMenus(AppKit.NSObject):
 
     @objc.python_method
     def dessiner(self):
-        """Refait l'icône selon les réglages. Un Mac sans batterie n'a pas sa capsule."""
+        """Refait l'icône selon les réglages. Un Mac sans batterie n'a pas son repère."""
         m = _vigie.collecteur.instantane()
         cles = [c for c in _vigie.prefs["barre"] if not m or m["niveaux"][c] is not None]
         self.icone.construire(cles or ["cpu"], _vigie.prefs["couleur"])
@@ -593,11 +596,17 @@ class BarreMenus(AppKit.NSObject):
 
         urgentes = {c: u for c, u in mesures.urgences(m).items() if c in _vigie.prefs["alertes"]}
         cle = self.veilleur.examiner(urgentes, time.time())
+        self._fins += _vigie.suivi.nouvelles()
         if cle:
             _vigie.prefs["signalees"] = self.veilleur.signalees
             if not self.panneau.ouvert():
+                if self.bulle.ouverte() and self.bulle.cle == "fin":
+                    self._fins = self._annoncees + self._fins  # à redire après celle-ci
                 self.bulle.montrer(bouton, *urgentes[cle], cle=cle)
-        elif time.monotonic() > self._annonce_apres and present() and not self.panneau.ouvert():
+        elif self._fins and (not self.bulle.ouverte() or self.bulle.cle == "fin"):
+            self._annoncer_fins(bouton)
+        elif time.monotonic() > self._annonce_apres and not (
+                self.panneau.ouvert() or self.bulle.ouverte()) and present():
             self._annonce_apres = time.monotonic() + 60
             for cle, annonce in (("bilan", _vigie.rendez_vous),
                                  ("version", _vigie.annonce_version)):
@@ -605,6 +614,40 @@ class BarreMenus(AppKit.NSObject):
                 if textes:  # une seule bulle à la fois : l'autre attend une minute
                     self.bulle.montrer(bouton, cle, *textes, cle=cle)
                     break
+
+    @objc.python_method
+    def _annoncer_fins(self, bouton):
+        """Une seule bulle, même si une deuxième application finit pendant qu'elle attend."""
+        ouverte = self.bulle.ouverte()
+        self._annoncees, self._fins = (self._annoncees if ouverte else []) + self._fins, []
+        if _vigie.prefs["son"]:
+            son = AppKit.NSSound.soundNamed_("Glass")
+            if son:
+                son.play()
+        if self.panneau.ouvert() and not self.panneau.epingle:
+            self.deplier("cpu")  # la bulle se poserait dessus : le panneau le montre
+            if present():
+                _vigie.suivi.vues()
+            return
+        self.bulle.montrer(bouton, "fin", *suivi.annoncer(self._annoncees, nom_affiche),
+                           cle="fin", attendre=_vigie.suivi.vues)
+
+    @objc.python_method
+    def _suite(self, cle):
+        """Un clic sur la bulle mène à ce qu'elle annonce."""
+        if cle in ("bilan", "version"):
+            _vigie.ouvrir_ailleurs(cle)
+            return
+        if cle == "fin":
+            _vigie.suivi.vues()
+            seule = self._annoncees[0]["nom"] if len(self._annoncees) == 1 else ""
+            dossier = _vigie.collecteur.dossier_application(seule)
+            if dossier and _application_ouverte(dossier):
+                AppKit.NSWorkspace.sharedWorkspace().openURL_(
+                    Foundation.NSURL.fileURLWithPath_(dossier))
+                return
+            cle = "cpu"  # le panneau y montre les applications qui ont fini
+        self.deplier(cle)
 
     # Actions
 
@@ -635,7 +678,7 @@ class BarreMenus(AppKit.NSObject):
 
     @objc.python_method
     def deplier(self, vue=None):
-        """Ouvre le panneau, sur une capsule ou sur les réglages."""
+        """Ouvre le panneau, sur un composant ou sur les réglages."""
         self.bulle.fermer()
         if not self.panneau.ouvert():
             self.panneau.ouvrir(self.element.button())
@@ -717,11 +760,20 @@ def icone_application(dossier, cote=40):
     return "data:image/png;base64," + base64.b64encode(bytes(png)).decode("ascii")
 
 
-def fiche_application(dossier):
+def nom_du_finder(dossier):
     """« Calendar.app » s'appelle Calendrier sur un Mac en français."""
+    nom = Foundation.NSFileManager.defaultManager().displayNameAtPath_(dossier)
+    return nom[:-4] if nom.endswith(".app") else nom
+
+
+def nom_affiche(nom):
+    dossier = _vigie.collecteur.dossier_application(nom)
+    return nom_du_finder(dossier) if dossier else nom
+
+
+def fiche_application(dossier):
     with objc.autorelease_pool():
-        nom = Foundation.NSFileManager.defaultManager().displayNameAtPath_(dossier)
-        return {"nom": nom[:-4] if nom.endswith(".app") else nom,
+        return {"nom": nom_du_finder(dossier),
                 "image": icone_application(dossier),
                 "quittable": _application_ouverte(dossier) is not None}
 

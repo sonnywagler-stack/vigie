@@ -1,56 +1,69 @@
 const api = () => window.pywebview.api;
 const CLES = ["cpu", "ram", "disque", "batterie", "net"];
 const [CPU, RAM, DISQUE, BATTERIE, NET] = CLES.keys();
-const TEXTE = 150;  // hauteur réservée aux chiffres en bas de chaque réservoir
 let vue = "direct", ouvert = null, survole = null, vise = null;
-let derniere = null, recueA = 0, passe = null, fiche = null, version = null, prete = null;
+let derniere = null, recueA = 0, recueTour = 0, passe = null, fiche = null, version = null, prete = null;
 
-const scene = $("#scene"), blocs = CLES.map((c) => $(`.bac[data-cle=${c}]`));
-const eau = new Liquide($("#eau"), { bacs: CLES, zone: TEXTE, marge: 24 });
-CLES.forEach((c, i) => { blocs[i].style.setProperty("--c1", LIQUIDES[c][0]); blocs[i].style.setProperty("--c2", LIQUIDES[c][1]); });
-const niveaux = [0, 0, 0, 0, 0];
-const verre = CLES.map(() => ({ x: { p: 0, v: 0 }, l: { p: 0, v: 0 }, a: { p: 0, v: 0 } }));
+const scene = $("#scene"), blocs = CLES.map((c) => $(`.bac[data-cle=${c}]`)), tuiles = blocs.map((b) => $(".tuile", b));
+const relief = new Relief($("#relief"), { socles: CLES, marge: 24, ambiance: 1, calme: 12 });
+relief.socles[NET].inverse = true;  // ses groupes sont ce qui reste à sélectionner
+const NIVEAU_CHAUD = { disque: 90, batterie: -20 };  // au-delà, ou en dessous, le socle chauffe
 
 // --- Disposition ---------------------------------------------------------------
-// Une vue, c'est une place pour chaque réservoir. Des ressorts font le trajet.
+// Une vue, c'est une place pour chaque socle et pour son chiffre. Des ressorts font le trajet.
+const PLACES = ["tx", "ty", "cx", "cy", "cote", "dx", "dy", "dz", "focale", "a"];
+const ressorts = CLES.map(() => Object.fromEntries(PLACES.map((n) => [n, { p: 0, v: 0 }])));
 const largeurPages = () => Math.round(Math.max(230, scene.clientWidth * .33));
+// Ensemble, les quatre socles forment une seule carte : gauche, fond, droite, devant.
+const QUARTS = [[-.54, -.54], [.54, -.54], [.54, .54], [-.54, .54], [0, 0]];
+const LARGEUR_DETAIL = 290;
 
+const soclePage = () => (vue === "nettoyage" ? NET : jourVu() ? socleDuMoment() : vue === "bilan" && epoque === "batterie" ? BATTERIE : DISQUE);
 function places() {
-  const L = scene.clientWidth, G = largeurPages(), presents = CLES.slice(0, derniere && !derniere.batterie ? 3 : 4);
-  const sortie = CLES.map((_, i) => ({ x: i < DISQUE ? 0 : G, l: 0, a: 0 }));
-  if (vue === "direct" || vue === "machine") {
-    const total = vue === "direct" ? L : G, vide = vue === "direct" ? 12 : 6;
-    const poids = presents.map((c, i) => (vue === "machine" ? 1 : ouvert === c ? 3.6 : ouvert ? .66 : 1) * (vue === "direct" && survole === i && ouvert !== c ? 1.09 : 1));
-    const unite = (total - vide * (presents.length - 1)) / poids.reduce((a, b) => a + b, 0);
-    let x = 0;
-    presents.forEach((_, i) => { sortie[i] = { x, l: poids[i] * unite, a: 1 }; x += poids[i] * unite + vide; });
-    sortie[NET].x = total;
+  const L = scene.clientWidth, H = scene.clientHeight, G = largeurPages(), presents = [CPU, RAM, DISQUE, BATTERIE].slice(0, derniere && !derniere.batterie ? 3 : 4);
+  const tuile = tuiles.map((t) => [t.offsetWidth, t.offsetHeight]);
+  const carte = { cx: L / 2, cy: H * .5, cote: Math.min((L - 200) / 2.95, H / 1.96), dy: 0, focale: 7 };
+  const milieu = [0, 1].map((k) => presents.reduce((s, i) => s + QUARTS[i][k], 0) / presents.length), quart = (i) => ({ dx: QUARTS[i][0] - milieu[0], dz: QUARTS[i][1] - milieu[1] });
+  const sortie = CLES.map((_, i) => ({ ...carte, ...quart(i), tx: 0, ty: H - tuile[i][1], a: 0 }));
+  const poser = (i, place, tx, ty) => { sortie[i] = { dx: 0, dy: 0, dz: 0, focale: 3.6, ...place, tx, ty, a: 1 }; };
+  if (vue === "direct" && !ouvert) {
+    for (const i of presents) poser(i, { ...carte, ...quart(i), dy: survole === i ? .09 : 0 }, i === RAM || i === DISQUE ? L - tuile[i][0] : 0, i === CPU || i === RAM ? 0 : H - tuile[i][1]);
+  } else if (vue === "direct") {
+    const libre = L - LARGEUR_DETAIL - 12, bas = Math.max(74, Math.min(112, H * .22)), autres = presents.filter((i) => CLES[i] !== ouvert), part = libre / autres.length;
+    for (const i of presents) if (CLES[i] === ouvert) poser(i, Relief.seul(0, 0, libre, H - bas - 14), 0, 0);
+    autres.forEach((i, n) => { const c = Math.min(part * .46, bas * 1.25); poser(i, { ...Relief.seul(n * part, H - bas, c, bas), dy: survole === i ? .1 : 0 }, n * part + c + 2, H - bas / 2 - tuile[i][1] / 2); });
+  } else if (vue === "machine") {
+    // La vue éclatée : le Mac, couche par couche.
+    const cote = Math.min((G - 96) / 1.42, H / 2.5), cran = Math.min(.72, (H / cote - .85) / presents.length / .83);
+    presents.forEach((i, n) => {
+      const dy = ((presents.length - 1) / 2 - n) * cran;
+      poser(i, { cx: G - cote * .74, cy: H * .5, cote, dy, focale: 7 }, 0, H * .5 - dy * cote * .83 - tuile[i][1] / 2);
+    });
   } else {
-    sortie[vue === "nettoyage" ? NET : jourVu() ? bacDuMoment() : vue === "bilan" && epoque === "batterie" ? BATTERIE : DISQUE] = { x: 0, l: G, a: 1 };
+    const i = soclePage();
+    for (const c of sortie) { c.dx *= 1.7; c.dz *= 1.7; }
+    poser(i, Relief.seul(0, 0, G, H - tuile[i][1] - 6), 0, H - tuile[i][1]);
   }
   return sortie;
 }
 
 let pose = false;
-eau.avant = (dt) => {
-  const H = scene.clientHeight;
+relief.avant = (dt) => {
   places().forEach((c, i) => {
-    const r = verre[i], b = eau.bacs[i], avantL = r.l.p;
-    if (!pose) { r.x.p = c.x; r.l.p = c.l; r.a.p = c.a; }
-    ressort(r.x, c.x, dt); ressort(r.l, c.l, dt); ressort(r.a, c.a, dt, 130, 24);
-    b.x = r.x.p; b.l = Math.max(0, r.l.p); b.h = H; b.opacite = Math.max(0, Math.min(1, r.a.p));
-    const elan = (r.l.p - avantL) / Math.max(dt, .001);  // élargir un réservoir fait tanguer son contenu
-    if (pose && Math.abs(elan) > 30) {
-      eau.reveiller(900);
-      for (let j = 0; j < COLS; j++) b.vitesse[j] += (j / COLS - .5) * elan * dt * .0036;
+    const r = ressorts[i], s = relief.socles[i];
+    for (const n of PLACES) {
+      if (!pose) r[n].p = c[n];
+      const avant = r[n].p;
+      ressort(r[n], c[n], dt, n !== "a" ? 95 : c.a ? 60 : 260, n !== "a" ? 15.5 : c.a ? 16 : 32);
+      if (pose && n !== "a" && Math.abs(r[n].p - avant) > .05) relief.reveiller(500);
     }
-    const s = blocs[i].style;
-    s.transform = `translateX(${b.x.toFixed(1)}px)`; s.width = `${b.l.toFixed(1)}px`; s.opacity = b.opacite.toFixed(2);
-    s.visibility = b.opacite < .02 ? "hidden" : "visible";
-    const detail = ouvert === CLES[i] && vue === "direct" ? 290 : 0;
-    b.zoneGouttes = c.a && c.l > 150 ? { x: b.x + 12, y: 12, l: b.l - 24 - detail, h: H - TEXTE - 12 } : null;
+    for (const n of ["cx", "cy", "cote", "dx", "dy", "dz", "focale"]) s[n] = r[n].p;
+    s.opacite = borner(r.a.p);
+    const t = tuiles[i].style;
+    t.transform = `translate(${r.tx.p.toFixed(1)}px, ${r.ty.p.toFixed(1)}px)`; t.opacity = s.opacite.toFixed(2);
+    t.visibility = s.opacite < .02 ? "hidden" : "visible";
   });
-  pose = true;
+  pose = derniere !== null;
   glisser(dt);
 };
 
@@ -59,28 +72,31 @@ function classer() {
     const moi = vue === "direct" && ouvert === c;
     blocs[i].classList.toggle("ouvert", moi);
     blocs[i].classList.toggle("serre", vue === "direct" && ouvert !== null && !moi);
+    blocs[i].classList.toggle("droite", vue === "direct" && !ouvert && (i === RAM || i === DISQUE));
     const prise = $(".prise", blocs[i]);
     if (prise) { prise.setAttribute("aria-expanded", moi); prise.tabIndex = vue === "direct" ? 0 : -1; }
   });
   scene.classList.toggle("mini", vue === "machine");
-  eau.reveiller(2200);
+  scene.classList.toggle("ferme", vue === "direct" && !ouvert);
+  relief.reveiller(2200);
 }
 function ouvrirBac(cle) { ouvert = ouvert === cle ? null : cle; classer(); if (derniere) dessiner(derniere); }
 function montrerOnglet(nom) {
   if (nom === "bilan") choisirEpoque("semaine");  // la bulle du lundi parle de la semaine
   choisir($(`#t-${nom}`));
 }
-// Appelée par le panneau : montre directement le réservoir demandé.
+// Appelée par le panneau : montre directement le socle demandé.
 function montrerBac(cle) { choisir($("#t-direct")); ouvert = cle; classer(); if (derniere) dessiner(derniere); }
 
+const survoler = (i) => { if (survole !== i) { survole = i; scene.dataset.survole = CLES[i] ?? ""; relief.reveiller(); } };
 blocs.forEach((b, i) => {
   const prise = $(".prise", b);
   if (!prise) return;
-  // Au clavier (detail nul), le dernier geste de souris ne compte pas.
-  prise.onclick = (e) => { if (vue === "direct" && (!e.detail || !aGlisse)) ouvrirBac(CLES[i]); };
-  b.addEventListener("pointerenter", () => { survole = i; });
-  b.addEventListener("pointerleave", () => { if (survole === i) survole = null; });
+  prise.onclick = () => { if (vue === "direct") ouvrirBac(CLES[i]); };
+  tuiles[i].addEventListener("pointerenter", () => survoler(i));
+  tuiles[i].addEventListener("pointerleave", () => survoler(null));
 });
+document.querySelectorAll(".detail").forEach((d) => d.prepend(el("button", { class: "croix", "aria-label": "Revenir à la vue d'ensemble", title: "Revenir à la vue d'ensemble", onclick: () => ouvrirBac(ouvert) })));
 addEventListener("keydown", (e) => { if (e.key === "Escape" && ouvert && !$("dialog[open]")) ouvrirBac(ouvert); });
 
 // --- Onglets -------------------------------------------------------------------
@@ -88,7 +104,7 @@ const onglets = [...document.querySelectorAll("[role=tab]")];
 const gauche = { p: 3, v: 0 }, droite = { p: 80, v: 0 };
 let glissPose = false;
 function glisser(dt) {  // les deux bords ont des ressorts différents : la pastille s'étire
-  const o = onglets.find((t) => t.getAttribute("aria-selected") === "true"), g = o.offsetLeft, d = g + o.offsetWidth;
+  const o = onglets.find((t) => t.getAttribute("aria-selected") === "true"), g = o.offsetLeft + 12, d = g + o.offsetWidth - 24;
   if (!glissPose) { gauche.p = g; droite.p = d; glissPose = true; }
   const versDroite = g > gauche.p;
   ressort(gauche, g, dt, versDroite ? 150 : 420, versDroite ? 22 : 34);
@@ -109,7 +125,7 @@ function choisir(o, focus) {
   classer();
   if (vue === "applications" && !apps) lireApplications();
   if (vue === "bilan") lireEpoque();
-  gouttesDisque();
+  groupesDisque();
   if (derniere) dessiner(derniere);
 }
 onglets.forEach((o, i) => {
@@ -120,56 +136,67 @@ onglets.forEach((o, i) => {
   };
 });
 
-// --- Souris : vagues, gouttes à attraper, bulle d'information ------------------
-let aGlisse = false, tenue = null;
+// --- Souris : les pions se lèvent, un clic envoie une onde, tirer fait tourner ------
+let tire = null;
 const position = (e) => { const r = scene.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-const surPanneau = (e) => e.target.closest?.(".detail, .page");
+const surPanneau = (e) => e.target.closest?.(".detail, .page, .tuile");
+const visibles = () => relief.socles.map((s, i) => i).filter((i) => relief.socles[i].opacite > .5);
 
 scene.addEventListener("pointermove", (e) => {
   const [x, y] = position(e);
-  if (surPanneau(e) && !tenue) { eau.sortir(); scene.classList.remove("dessus"); return; }
-  if (tenue) {
-    const dt = Math.max(.008, (e.timeStamp - tenue.t) / 1000), g = tenue.g;
-    const nx = x - tenue.dx, ny = y - tenue.dy;
-    g.vx = g.vx * .5 + (nx - g.x) / dt * .5; g.vy = g.vy * .5 + (ny - g.y) / dt * .5;
-    if (Math.hypot(e.clientX - tenue.x0, e.clientY - tenue.y0) > 4) aGlisse = true;
-    g.x = nx; g.y = ny; tenue.t = e.timeStamp;
-    eau.reveiller();
-  } else eau.bouger(x, y);
-  const g = tenue?.g ?? eau.goutteSous(x, y);
-  scene.classList.toggle("dessus", !!g);
-  viser(g && !g.partante ? g : null, e);
+  if (tire) {
+    const dt = (e.timeStamp - tire.t) / 1000, dx = e.clientX - tire.x, dy = e.clientY - tire.y;
+    if (!tire.bouge && Math.hypot(dx, dy) < 4) return;
+    if (!tire.bouge) { tire.bouge = true; scene.setPointerCapture(e.pointerId); scene.classList.add("attrape"); viser(null); }
+    for (const i of tire.socles) relief.tourner(i, dx, dy, dt);
+    Object.assign(tire, { x: e.clientX, y: e.clientY, t: e.timeStamp });
+    return;
+  }
+  if (surPanneau(e)) { relief.sortir(); scene.classList.remove("dessus"); if (e.target.closest(".detail, .page")) survoler(null); return; }
+  relief.bouger(x, y);
+  const p = relief.pionSous(x, y), g = p && relief.groupeSous(x, y);
+  scene.classList.toggle("dessus", !!p);
+  if (vue === "direct") survoler(p && (!ouvert || CLES[p.rang] !== ouvert) ? p.rang : null);
+  viser(g, e);
+  if (p && !g) { const t = infoPion(p); if (t) montrerBulle(t, e); }
 });
-scene.addEventListener("pointerleave", () => { eau.sortir(); if (!tenue) viser(null); });
+scene.addEventListener("pointerleave", () => { relief.sortir(); if (!tire) { viser(null); survoler(null); } });
 scene.addEventListener("pointerdown", (e) => {
-  aGlisse = false;
   if (surPanneau(e) || e.button) return;
-  const [x, y] = position(e), g = eau.goutteSous(x, y);
-  if (!g) { const i = eau.bacs.findIndex((b) => x >= b.x && x <= b.x + b.l && b.opacite > .5); if (i >= 0) eau.eclabousser(i, x, .9); return; }
-  tenue = { g, dx: x - g.x, dy: y - g.y, x0: e.clientX, y0: e.clientY, t: e.timeStamp };
-  g.tenue = true; g.vx = g.vy = 0;
-  aGlisse = true;  // attraper une goutte n'ouvre pas le réservoir
-  scene.setPointerCapture(e.pointerId);
-  scene.classList.add("attrape");
+  const p = relief.pionSous(...position(e));
+  // La vue d'ensemble et la vue éclatée tournent d'un bloc.
+  const ensemble = (vue === "direct" && !ouvert) || vue === "machine";
+  tire = { socles: !p ? [] : ensemble ? visibles() : [p.rang], rang: p?.rang ?? null, x: e.clientX, y: e.clientY, t: e.timeStamp, bouge: false };
 });
-const lacher = () => {
-  if (!tenue) return;
-  const v = Math.hypot(tenue.g.vx, tenue.g.vy), k = v > 1400 ? 1400 / v : 1;
-  tenue.g.vx *= k; tenue.g.vy *= k; tenue.g.tenue = false;
-  tenue = null;
+function lacher(e) {
+  if (!tire) return;
+  const { bouge, socles, rang } = tire;
+  tire = null;
   scene.classList.remove("attrape");
-};
+  if (bouge) return socles.forEach((i) => relief.lacher(i));
+  if (e.type !== "pointerup") return;
+  if (rang !== null) relief.onde(rang, 1, ...position(e));
+  if (vue === "direct" && (rang === null ? ouvert : CLES[rang] !== ouvert)) ouvrirBac(rang === null ? ouvert : CLES[rang]);
+}
 scene.addEventListener("pointerup", lacher);
 scene.addEventListener("pointercancel", lacher);
 
-// Une goutte et sa ligne dans la liste s'éclairent ensemble.
+// Le terrain du processeur se lit pion par pion : un cœur de gauche à droite, le temps vers le fond.
+function infoPion(p) {
+  if (p.rang !== CPU || p.socle.mode !== "terrain" || !derniere || ouvert !== "cpu") return null;
+  const n = derniere.cpu.coeurs.length, coeur = Math.min(n - 1, Math.floor((p.i + .5) / relief.n * n)), age = relief.n - 1 - p.j + Math.round(p.socle.recul);
+  const v = p.socle.rangees[Math.min(p.socle.rangees.length - 1, age)]?.[p.i];
+  return v == null ? null : `Cœur ${coeur + 1} : ${pct(100 * v)}\n${age ? `Il y a ${age} s` : "Maintenant"}`;
+}
+
+// Un groupe de pions et sa ligne dans la liste s'éclairent ensemble.
 function viser(g, e) {
   const cle = g?.cle ?? null;
   if (cle !== vise) {
     vise = cle;
-    for (const x of eau.gouttes) x.vedette = x.cle === cle;
-    document.querySelectorAll("[data-goutte]").forEach((n) => n.classList.toggle("vise", n.dataset.goutte === cle));
-    eau.reveiller();
+    for (const x of relief.groupes) x.vedette = x.cle === cle;
+    document.querySelectorAll("[data-groupe]").forEach((n) => n.classList.toggle("vise", n.dataset.groupe === cle));
+    relief.reveiller();
   }
   const bulle = $("#bulle");
   bulle.hidden = !(g && e);
@@ -185,31 +212,31 @@ function montrerBulle(texte, e) {
   bulle.style.transform = `translate(${x}px, ${y}px)`;
 }
 function lier(noeud, cle) {
-  noeud.dataset.goutte = cle;
+  noeud.dataset.groupe = cle;
   if (cle === vise) noeud.classList.add("vise");
-  noeud.addEventListener("pointerenter", () => viser(eau.gouttes.find((g) => g.cle === cle)));
+  noeud.addEventListener("pointerenter", () => viser(relief.groupes.find((g) => g.cle === cle)));
   noeud.addEventListener("pointerleave", () => viser(null));
   return noeud;
 }
 
-// Le nom suit sa goutte quand elle est assez grande pour le porter.
+// Les noms flottent au-dessus des plus grands groupes, tant qu'ils ne se gênent pas.
 const etiquettes = new Map();
-eau.apres = () => {
-  for (const g of eau.gouttes) {
+relief.apres = () => {
+  const posees = [], grand = vue !== "direct" || ouvert, rang = grand ? (vue === "direct" ? CLES.indexOf(ouvert) : vue === "machine" ? -1 : soclePage()) : -1;
+  const s = relief.socles[rang], terrain = s?.mode === "terrain";
+  for (const g of relief.groupes) {
+    const utile = g.socle === rang && g.visible && g.pions >= 5 && s.cote > 120 && (!terrain || g.vedette);
     let n = etiquettes.get(g.cle);
+    if (!utile) { if (n) n.style.opacity = 0; continue; }
     if (!n) { n = el("div", {}, el("span"), el("b")); etiquettes.set(g.cle, n); $("#etiquettes").append(n); }
-    const visible = g.r > 25 && !g.partante;
-    n.style.opacity = visible ? Math.min(1, (g.r - 25) / 5) : 0;
-    if (!visible) continue;
-    const l = Math.round(g.r * 1.62);
     if (n.firstChild.textContent !== g.infos.nom) n.firstChild.textContent = g.infos.nom;
     if (n.lastChild.textContent !== g.infos.valeur) n.lastChild.textContent = g.infos.valeur;
-    n.style.width = `${l}px`;
-    n.style.transform = `translate(${(g.x - l / 2).toFixed(1)}px, ${(g.y - 15).toFixed(1)}px)`;
+    const l = n.offsetWidth / 2 + 5, libre = posees.length < 5 && !posees.some(([x, y, m]) => Math.abs(x - g.x) < l + m && Math.abs(y - g.y) < 34);
+    n.style.opacity = g.vedette || (libre && !s.groupes.some((x) => x.vedette)) ? 1 : 0;
+    if (libre || g.vedette) posees.push([g.x, g.y, l]);
+    n.style.transform = `translate(${g.x.toFixed(1)}px, ${g.y.toFixed(1)}px) translate(-50%, -100%)`;
   }
-  for (const [cle, n] of etiquettes) if (!eau.gouttes.some((g) => g.cle === cle)) { n.remove(); etiquettes.delete(cle); }
-  // La goutte sous la souris a pu s'éloigner ou disparaître.
-  if (vise && !$("#bulle").hidden && !tenue && !eau.goutteSous(eau.souris.x, eau.souris.y)) viser(null);
+  for (const [cle, n] of etiquettes) if (!relief.groupes.some((g) => g.cle === cle)) { n.remove(); etiquettes.delete(cle); }
   dessinerTemps();
 };
 
@@ -246,7 +273,7 @@ function legende(ul, lignes) {
     return el("li", { title: nom }, i, el("span", {}, nom), el("b", {}, valeur));
   }));
 }
-const enseignes = { cpu: "var(--cpu)", ram: "var(--ram)", batterie: "var(--batterie)" };
+const MACOS = "Écran, Wi-Fi et macOS";
 
 function listeProcessus(ol, liste, tri, bac) {
   const max = Math.max(1e-9, ...liste.map((p) => p[tri]));
@@ -255,41 +282,78 @@ function listeProcessus(ol, liste, tri, bac) {
   liste.forEach((p, i) => {
     let li = ol.children[i];
     const cle = `${bac}:${p.nom}`;
-    if (!li || li.dataset.goutte !== cle) {
-      const neuf = lier(el("li", {}, el("span"), el("b"), el("div", { class: "trait" }, el("i"))), cle);
-      neuf.style.setProperty("--c", enseignes[CLES[bac]]);
+    if (!li || li.dataset.groupe !== cle) {
+      const neuf = lier(el("li", {}, el("span"), el("b"), cloche(() => surveiller(p.nom)), el("div", { class: "trait" }, el("i"))), cle);
       if (li) li.replaceWith(neuf); else ol.append(neuf);
       li = neuf;
     }
     li.children[0].textContent = p.nom;
+    regleCloche(li.children[2], p.nom === MACOS ? null : derniere.suivi, p.nom);
     li.children[1].textContent = tri === "cpu" ? pct(p.cpu) : tri === "watts" ? watts(p.watts) : memoire(p.memoire);
     $("i", li).style.width = `${100 * p[tri] / max}%`;
   });
 }
 
-function gouttesProcessus(m) {
-  if (jourVu()) return gouttesMoment();
-  if (dechargeVue()) return gouttesDecharge();
-  gouttesBatterie(m);
-  const infos = (p, nombreAffiche) => ({ id: p.nom, nom: p.nom, valeur: nombreAffiche, titre: p.nom, detail: `${pct(p.cpu)} du processeur, ${memoire(p.memoire)}` });
-  eau.definirGouttes(CPU, m.applications.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), taille: Math.min(1.2, p.cpu / 100) * .5 })));
-  eau.definirGouttes(RAM, m.applications.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), taille: p.memoire / m.ram.total * 1.6 })));
+// --- Prévenir quand une application a fini ---
+async function surveiller(nom, oui = !estSuivie(derniere.suivi, nom)) {
+  const r = await api().suivre(nom, oui);
+  derniere.suivi = r.suivi;
+  if (oui) dire(r.fait ? `Vigie vous préviendra quand ${nom} aura fini.` : r.suivi.apps.length >= 5 ? "Vigie surveille cinq applications au maximum." : `${nom} ne tourne plus.`);
+  dessiner(derniere);
+}
+const ETATS_SUIVI = { attente: "Attend de se mettre au travail", travail: "Au travail", calme: "Au calme, Vigie vérifie" };
+function dessinerSuivis(s) {
+  $("#suivis").hidden = !s?.apps.length && !s?.finies.length;
+  if (!s) return;
+  $("#suivis h2").textContent = s.apps.length ? "Vigie vous préviendra" : "C'est fini";
+  $("#suivis-choix").hidden = !s.apps.length;
+  const lignes = [...s.apps.map((a) => [a.nom, a.nom, a.etat === "travail" ? `Au travail, ${pct(a.cpu)} d'un cœur` : ETATS_SUIVI[a.etat], "Arrêter"]), ...s.finies.map((f) => [f.nom, f.titre, f.detail, "Effacer"])];
+  const ul = $("#suivis-liste"), cle = lignes.map(([n, , , b]) => `${b} ${n}`).join("|");
+  if (ul.dataset.cle !== cle) {
+    ul.dataset.cle = cle;
+    ul.replaceChildren(...lignes.map(([nom, titre, , bouton]) => el("li", {}, el("div", {}, el("span", {}, titre), el("small")), el("button", { class: "lien", "aria-label": `${bouton} : ${titre}`, onclick: () => surveiller(nom, false) }, bouton))));
+  }
+  lignes.forEach(([, , detail], i) => { $("small", ul.children[i]).textContent = detail; });
+  for (const n of ["eveil", "son"]) $(`#s-${n}`).checked = s[n];
+}
+for (const n of ["eveil", "son"]) $(`#s-${n}`).onchange = (e) => { derniere.suivi[n] = e.target.checked; api().regler(n, e.target.checked); };
+
+function groupesProcessus(m) {
+  if (jourVu()) return groupesMoment();
+  if (dechargeVue()) return groupesDecharge();
+  groupesBatterie(m);
+  const infos = (p, valeur) => ({ id: p.nom, nom: p.nom, valeur, titre: p.nom, detail: `${pct(p.cpu)} d'un cœur, ${memoire(p.memoire)}` });
+  relief.definirGroupes(CPU, m.applications.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), part: p.cpu / 100 / m.cpu.coeurs.length })));
+  relief.definirGroupes(RAM, m.applications.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), part: p.memoire / m.ram.total })));
 }
 
-function niveau(i, valeur, profil) {
-  niveaux[i] = valeur;
-  eau.bacs[i].profil = profil ?? plat(valeur);
+function niveau(i, valeur) {
+  const s = relief.socles[i], seuil = NIVEAU_CHAUD[CLES[i]];
+  s.niveau = valeur;
+  s.chaleur = i === NET || (seuil && (seuil < 0 ? valeur <= -seuil : valeur >= seuil)) ? .9 : .32;
   blocs[i].style.setProperty("--niveau", `${valeur}%`);
 }
+// Le signe % est plus petit que le nombre, mais le texte reste « 34 % ».
 function texteBac(id, valeur, sous) {
-  $(`#${id}-total`).textContent = valeur;
-  $(`#${id}-detail`).textContent = sous;
+  const [, n, unite] = valeur.match(/^([\d\s.,]*\d)?(.*)$/);
+  $(`#${id}-total`).replaceChildren(n ?? "", el("small", {}, unite));
+  $(`#${id}-${id === "net" ? "sous" : "detail"}`).textContent = sous;
+}
+let secondeVue = null;
+function avancerTerrain(m) {
+  const s = relief.socles[CPU], n = m.historique.cpu.length;
+  s.mode = jourVu() ? "groupes" : "terrain";
+  s.recul = passe === null ? 0 : n - 1 - passe;
+  if (m === secondeVue) return;
+  secondeVue = m;
+  relief.pousserRangee(CPU, m.cpu.coeurs, m.historique.cpu.slice(0, -1));
 }
 
 function dessinerBacs(m) {
   // En remontant le temps, processeur et mémoire reprennent leur niveau d'alors.
   const cpu = passe === null ? m.cpu.total : m.historique.cpu[passe], ram = passe === null ? m.ram.pourcentage : m.historique.ram[passe];
-  niveau(CPU, cpu, passe === null ? profilCoeurs(m.cpu.coeurs) : null);
+  avancerTerrain(m);
+  niveau(CPU, cpu);
   niveau(RAM, ram);
   const externe = externeVu(), plein = externe ? remplissage(externe) : m.disque.pourcentage;
   niveau(DISQUE, plein);
@@ -303,11 +367,10 @@ function dessinerBacs(m) {
   if (jourVu()) niveauMoment();
   if (dechargeVue()) niveauDecharge();
 
-  // L'agitation dit l'activité : plus ça travaille, plus ça ondule.
-  eau.bacs[CPU].agitation = 1 + cpu / 12;
-  eau.bacs[RAM].agitation = { elevee: 5, critique: 9 }[m.ram.pression] ?? 1.3;
-  eau.bacs[DISQUE].agitation = 1 + Math.min(7, (m.disque.lecture + m.disque.ecriture) / 2e7);
-  eau.bacs[BATTERIE].agitation = m.batterie?.secteur ? 3 : 1.2;
+  // Une houle parcourt les pions : la batterie se charge, le disque travaille, la mémoire sature.
+  relief.socles[RAM].agitation = { elevee: .6, critique: 1.4 }[m.ram.pression] ?? 0;
+  relief.socles[DISQUE].agitation = Math.min(1.2, (m.disque.lecture + m.disque.ecriture) / 1.5e8);
+  relief.socles[BATTERIE].agitation = m.batterie?.secteur && m.batterie.pourcentage < 100 ? 1 : 0;
 }
 
 function dessiner(m) {
@@ -320,13 +383,13 @@ function dessiner(m) {
   $("[data-epoque=batterie]").hidden = !m.batterie;
   if (!m.batterie && epoque === "batterie") choisirEpoque("jour");
   dessinerBacs(m);
-  gouttesProcessus(m);
+  groupesProcessus(m);
 
-  if (ouvert === "cpu") $("#cpu-coeurs").textContent = `Le relief de la surface suit vos ${m.cpu.coeurs.length} cœurs, du premier à gauche au dernier à droite.`;
-  if (ouvert === "cpu") listeProcessus($("#procs-cpu"), m.applications.cpu, "cpu", CPU);
+  if (ouvert === "cpu") $("#cpu-coeurs").textContent = `Le relief montre vos ${m.cpu.coeurs.length} cœurs, du premier à gauche au dernier à droite. Chaque rangée est une seconde, la plus récente devant.`;
+  if (ouvert === "cpu") { listeProcessus($("#procs-cpu"), m.applications.cpu, "cpu", CPU); dessinerSuivis(m.suivi); }
   if (ouvert === "ram") {
     listeProcessus($("#procs-ram"), m.applications.memoire, "memoire", RAM);
-    const r = m.ram, parts = [["#ff7dbd", "Applications", r.app], ["#8d6bff", "Système", r.reservee], ["#16a6dc", "Compressée", r.compressee], ["rgb(255 255 255 / .16)", "Libre ou en réserve", Math.max(0, r.total - r.utilisee)]];
+    const r = m.ram, parts = [["var(--braise)", "Applications", r.app], ["var(--givre)", "Système", r.reservee], ["var(--bleu)", "Compressée", r.compressee], ["rgb(255 255 255 / .16)", "Libre ou en réserve", Math.max(0, r.total - r.utilisee)]];
     const barre = $("#ram-parts");
     if (!barre.childElementCount) for (const [c] of parts) { const i = el("i"); i.style.background = c; barre.append(i); }
     parts.forEach(([, , v], i) => (barre.children[i].style.flexGrow = v / r.total));
@@ -343,7 +406,7 @@ function dessiner(m) {
       [null, "Température", b.temperature ? `${nombre(b.temperature)} °C` : null], [null, "Cycles de charge", b.cycles], [null, "Santé", fiche?.sante_batterie ? pct(fiche.sante_batterie) : null]]);
     if (!fiche) api().machine().then((f) => (fiche ??= f));
     $("#bat-partage").hidden = !b.partage?.apps.length;
-    if (b.partage) listeProcessus($("#procs-bat"), [...b.partage.apps.slice(0, 4), { nom: "Écran, Wi-Fi et macOS", watts: b.partage.systeme }], "watts", BATTERIE);
+    if (b.partage) listeProcessus($("#procs-bat"), [...b.partage.apps.slice(0, 4), { nom: MACOS, watts: b.partage.systeme }], "watts", BATTERIE);
   }
   if (vue === "stockage") dessinerStockage(m);
   if (vue === "machine") dessinerFiche(m);
@@ -354,47 +417,30 @@ function dessiner(m) {
 // --- Le fil du temps ------------------------------------------------------------------
 const DUREE = 120, toile = $("#courbes"), temps = $("#temps");
 const style = getComputedStyle(document.documentElement), teinte = (n) => style.getPropertyValue(n).trim();
-const T = { cpu: teinte("--t-cpu"), ram: teinte("--t-ram"), recu: teinte("--t-recu"), envoye: teinte("--t-envoye"), encre: teinte("--encre") };
+const T = { glace: teinte("--glace"), ram: teinte("--t-ram"), envoye: teinte("--t-envoye"), encre: teinte("--encre"), encre2: teinte("--encre2"), trait: teinte("--trait"), braise: teinte("--braise") };
 let maxReseau = 1e5;
 const zonesTemps = () => { const L = toile.clientWidth, a = (L - 28) * .6; return [[0, a], [a + 28, L]]; };
 
 function dessinerTemps() {
   const m = derniere;
   if (!m) return;
-  const c = toile.getContext("2d"), D = devicePixelRatio, L = toile.clientWidth, H = toile.clientHeight;
-  if (toile.width !== Math.round(L * D) || toile.height !== Math.round(H * D)) { toile.width = L * D; toile.height = H * D; }
-  c.setTransform(D, 0, 0, D, 0, 0);
-  c.clearRect(0, 0, L, H);
-  const n = m.historique.cpu.length;
+  const { c, H } = preparer(toile), h = m.historique, n = h.cpu.length;
   // Le dernier point entre par la droite pendant la seconde qui suit sa mesure.
   const retard = immobile.matches ? 0 : 1 - Math.min(1, (performance.now() - recueA) / 1000);
-  const h = m.historique;
   const cible = Math.max(1e5, ...h.recu, ...h.envoye) * 1.1;
   maxReseau += (cible - maxReseau) * .08;
-  const zones = zonesTemps(), xs = ([g, d], i) => d - (n - 1 - i - retard) * (d - g) / (DUREE - 1);
-  const ligne = (z, serie, y, couleur, base) => {
-    const pts = serie.map((v, i) => [xs(z, i), y(v)]);
-    c.beginPath();
-    pts.forEach(([x, yy], i) => { if (!i) return c.moveTo(x, yy); const [px, py] = pts[i - 1]; c.quadraticCurveTo(px, py, (px + x) / 2, (py + yy) / 2); });
-    c.lineTo(...pts.at(-1));
-    c.strokeStyle = couleur; c.lineWidth = 2; c.lineJoin = "round"; c.stroke();
-    c.lineTo(pts.at(-1)[0], base); c.lineTo(pts[0][0], base); c.closePath();
-    c.globalAlpha = .22; c.fillStyle = couleur; c.fill(); c.globalAlpha = 1;
-  };
-  zones.forEach((z, k) => {
+  const xs = ([g, d], i) => d - 3 - (n - 1 - i - retard) * (d - g) / (DUREE - 1);
+  zonesTemps().forEach((z, k) => {
     c.save(); c.beginPath(); c.rect(z[0], 0, z[1] - z[0], H); c.clip();
-    if (k === 0) {
-      const y = (v) => H - 2 - (H - 8) * v / 100;
-      ligne(z, h.ram, y, T.ram, H); ligne(z, h.cpu, y, T.cpu, H);
-    } else {  // reçu vers le haut, envoyé vers le bas, à la même échelle
-      const mi = H / 2, e = (H / 2 - 4) / maxReseau;
-      ligne(z, h.recu, (v) => mi - 1 - Math.min(maxReseau, v) * e, T.recu, mi);
-      ligne(z, h.envoye, (v) => mi + 1 + Math.min(maxReseau, v) * e, T.envoye, mi);
+    // Une colonne par seconde, ou toutes les deux secondes quand la place manque. Le rang suit la mesure, pas l'écran.
+    const saut = (z[1] - z[0]) / DUREE < 4.2 ? 2 : 1, series = (nom, max) => h[nom].map((v, i) => [xs(z, i), v / max]).filter((_, i) => !((recueTour + DUREE * 2 - n + 1 + i) % saut));
+    if (k === 0) { colonnesDePoints(c, series("cpu", 100), H, H); ligneDePoints(c, series("ram", 100), H, H, T.ram); }
+    else {  // reçu vers le haut, envoyé vers le bas, à la même échelle
+      const mi = H / 2;
+      colonnesDePoints(c, series("recu", maxReseau), mi, mi, { couleur: () => T.glace });
+      colonnesDePoints(c, series("envoye", maxReseau), mi, mi, { couleur: () => T.envoye, sens: -1 });
     }
-    if (passe !== null) {
-      const x = xs(z, passe);
-      c.fillStyle = T.encre; c.globalAlpha = .9; c.fillRect(x - 1, 0, 2, H); c.globalAlpha = 1;
-    }
+    if (passe !== null) repere(c, xs(z, passe), 0, H, T.encre);
     c.restore();
   });
 }
@@ -413,24 +459,24 @@ temps.addEventListener("pointermove", (e) => {
   if (!z) return;
   const i = Math.round(n - 1 - (z[1] - x) / (z[1] - z[0]) * (DUREE - 1));
   passe = i >= 0 ? Math.min(n - 1, i) : null;
-  eau.reveiller();
+  relief.reveiller();
   dessinerBacs(derniere); ecrireTemps(derniere);
 });
-temps.addEventListener("pointerleave", () => { passe = null; eau.reveiller(); if (derniere) { dessinerBacs(derniere); ecrireTemps(derniere); } });
+temps.addEventListener("pointerleave", () => { passe = null; relief.reveiller(); if (derniere) { dessinerBacs(derniere); ecrireTemps(derniere); } });
 
 // --- Stockage ----------------------------------------------------------------------------
-// Dans le réservoir du stockage flottent les emplacements, les plus grosses applications,
+// Le socle du stockage montre les emplacements, les plus grosses applications,
 // ou ce qui a grossi dans la semaine.
-let gouttesLieux = [];
-function gouttesDisque() {
+let groupesLieux = [];
+function groupesDisque() {
   const plus = vue === "bilan" && bilan?.croissance?.plus;
   if (plus?.length) {
     const total = plus.reduce((s, p) => s + p.octets, 0);
-    return eau.definirGouttes(DISQUE, plus.map((p) => ({ id: p.id, nom: p.nom, valeur: `+${octets(p.octets)}`, titre: p.nom, detail: `${octets(p.octets)} de plus`, taille: p.octets / total * .5 })));
+    return relief.definirGroupes(DISQUE, plus.map((p) => ({ id: p.id, nom: p.nom, valeur: `+${octets(p.octets)}`, titre: p.nom, detail: `${octets(p.octets)} de plus`, part: p.octets / total * .5 })));
   }
-  if (vue !== "applications") return eau.definirGouttes(DISQUE, externeVu() ? gouttesExternes() : gouttesLieux);
+  if (vue !== "applications") return relief.definirGroupes(DISQUE, externeVu() ? groupesExternes() : groupesLieux);
   const grosses = [...(apps ?? [])].filter((a) => a.octets).sort((a, b) => b.octets - a.octets), total = grosses.reduce((s, a) => s + a.octets, 0);
-  eau.definirGouttes(DISQUE, grosses.slice(0, 10).map((a) => ({ id: a.id, nom: a.nom, valeur: octets(a.octets), titre: a.nom, detail: octets(a.octets), taille: a.octets / total * .5 })));
+  relief.definirGroupes(DISQUE, grosses.slice(0, 10).map((a) => ({ id: a.id, nom: a.nom, valeur: octets(a.octets), titre: a.nom, detail: octets(a.octets), part: a.octets / total * .5 })));
 }
 $("#vers-stockage").onclick = () => choisir($("#t-stockage"), true);
 function dessinerStockage(m) {
@@ -454,7 +500,7 @@ async function analyser() {
     const e = await api().etat_analyse();
     if (e.etat === "en_cours") {
       noter(e.dossier ? `Lecture : ${e.dossier}…` : "Lecture…");
-      eau.eclabousser(DISQUE, eau.bacs[DISQUE].l * Math.random(), .3);
+      relief.onde(DISQUE, .5);
       await new Promise((r) => setTimeout(r, 400));
       continue;
     }
@@ -473,21 +519,20 @@ function resultatAnalyse(e) {
     : "Analyse terminée.";
   $("#st-resultat").hidden = false;
   const lignes = [...e.dossiers, { nom: "macOS et le reste", octets: e.reste }];
-  gouttesLieux = gouttesDe(lignes, derniere.disque.total);
-  gouttesDisque();
+  groupesLieux = groupesDe(lignes, derniere.disque.total);
+  groupesDisque();
   dessinerLieux($("#lieux"), lignes);
   dessinerFichiers($("#fichiers"), e.fichiers, "Aucun fichier de plus de 200 Mo dans vos dossiers.");
 }
 
-const gouttesDe = (lignes, total) => lignes.filter((d) => d.octets > total / 500).map((d) => ({
-  id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, taille: d.octets / total }));
+const groupesDe = (lignes, total) => lignes.filter((d) => d.octets > total / 500).map((d) => ({
+  id: d.nom, nom: d.nom, valeur: octets(d.octets), titre: d.nom, detail: `${octets(d.octets)}, soit ${pct(100 * d.octets / total)} du disque`, part: d.octets / total }));
 
 function dessinerLieux(ul, lignes) {
   const max = Math.max(1, ...lignes.map((d) => d.octets));
   ul.replaceChildren(...lignes.map((d) => {
     const i = el("i");
     const li = lier(el("li", {}, el("span", { title: d.nom }, d.nom), el("div", { class: "trait" }, i), el("b", {}, d.bloque ? "Accès refusé" : octets(d.octets))), `${DISQUE}:${d.nom}`);
-    li.style.setProperty("--c", "var(--disque)");
     i.style.width = "0";
     requestAnimationFrame(() => requestAnimationFrame(() => (i.style.width = `${100 * d.octets / max}%`)));
     return li;
@@ -547,7 +592,7 @@ function dessinerBilan() {
     return li;
   }));
   if (!b.applications.length) $("#bi-apps").replaceChildren(el("li", { class: "vide" }, "Les premières applications apparaissent après quelques minutes."));
-  gouttesDisque();
+  groupesDisque();
 }
 const heures = (s) => (s < 36e3 ? duree(s) : `${nombre(s / 3600)} h`);
 const dureeCourte = (s) => (s < 60 ? "Moins d'une minute" : duree(s));
@@ -666,7 +711,7 @@ function dessinerApplications(enCours = false) {
   $("#ap-detail").textContent = oubliees.length
     ? `${oubliees.length > 1 ? `${oubliees.length} n'ont pas été ouvertes` : "Une seule n'a pas été ouverte"} depuis plus de 6 mois : ${somme(oubliees)}.`
     : `${nombre(apps.length)} installées. Celles de macOS ne sont pas listées.`;
-  if (vue === "applications") gouttesDisque();
+  if (vue === "applications") groupesDisque();
 }
 
 async function desinstaller(id) {
@@ -761,8 +806,8 @@ setTimeout(lirePreferences, 20000);  // le temps de savoir si l'icône est vraim
 for (const f of [lireVersion, lirePreferences]) { f(); window.addEventListener("pywebviewready", f); }
 window.addEventListener("focus", lirePreferences);
 
-const mesurerPages = () => { scene.style.setProperty("--bacs", `${largeurPages()}px`); eau.reveiller(); };
+const mesurerPages = () => { scene.style.setProperty("--bacs", `${largeurPages()}px`); relief.reveiller(); };
 new ResizeObserver(mesurerPages).observe(scene);
 mesurerPages();
 classer();
-suivre((m) => { if (derniere !== m) recueA = performance.now(); dessiner(m); });
+suivre((m) => { if (derniere !== m) { recueA = performance.now(); recueTour++; } dessiner(m); });

@@ -1,6 +1,6 @@
 name: Essai sur Mac
 # Les minutes macOS sont chères : seulement à la main, ou si le message du commit
-# contient [essai mac].
+# contient [essai mac]. Avec [essai court] : seulement ce que liste essai_court().
 on:
   workflow_dispatch:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   mac:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[essai mac]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[essai mac]') || contains(github.event.head_commit.message, '[essai court]')
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 20
     strategy:
@@ -19,12 +19,14 @@ jobs:
           - {machine: macos-15-intel, python: /usr/local/bin/python3}
     env:
       VIGIE_PYTHON: ${{ matrix.python }}
+      ESSAI: ${{ contains(github.event.head_commit.message, '[essai court]') && 'court' || 'entier' }}
     steps:
       - uses: actions/checkout@v5
       - name: Installation
         run: bash installer.sh --sans-ouvrir
       # En premier : une demande d'autorisation à l'écran viendrait alors de Vigie seule.
       - name: Ouverture par l'icône
+        if: env.ESSAI == 'entier'
         run: |
           D="$HOME/Library/Application Support/Vigie"
           "$D/venv/bin/python" tests/barre_visible.py || CODE=1
@@ -32,11 +34,11 @@ jobs:
           pkill -x Vigie || CODE=1
           exit ${CODE:-0}
       - name: Tests
-        if: always()
+        if: always() && env.ESSAI == 'entier'
         run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" -m unittest discover tests'
       - name: Essai des fenêtres
         if: always()
         run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" tests/essai_mac.py'
       - name: Mise à jour par le bouton
-        if: always()
+        if: always() && env.ESSAI == 'entier'
         run: '"$HOME/Library/Application Support/Vigie/venv/bin/python" tests/essai_maj.py'

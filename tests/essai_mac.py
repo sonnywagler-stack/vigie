@@ -34,16 +34,18 @@ rates = []
 
 def verifier(nom, valeur, attendu=True):
     ok = valeur == attendu if attendu is not True else bool(valeur)
-    print("OK   " if ok else "ÉCHEC", nom, "=>", repr(valeur), flush=True)
+    print("OK   " if ok else "ÉCHEC", nom, "=>", repr(valeur)[:400], flush=True)
     if not ok:
         rates.append(nom)
 
 
 def attendre(condition, secondes=20):
+    """Ce que renvoie la condition dès qu'elle est vraie, sinon False."""
     fin = time.time() + secondes
     while time.time() < fin:
-        if condition():
-            return True
+        valeur = condition()
+        if valeur:
+            return valeur
         time.sleep(0.2)
     return False
 
@@ -66,7 +68,7 @@ def temps_processeur():
 def consommation(situation, secondes=8):
     time.sleep(4)  # laisse les animations se calmer
     js = v.principale.evaluate_js
-    js("window.images = 0; eau.apres = ((f) => (dt) => { images++; f(dt); })(window.apres0 ??= eau.apres)")
+    js("window.images = 0; relief.apres = ((f) => (dt) => { images++; f(dt); })(window.apres0 ??= relief.apres)")
     avant, debut = temps_processeur(), time.time()
     time.sleep(secondes)
     apres, ecoule = temps_processeur(), time.time() - debut
@@ -110,6 +112,7 @@ def vraie_souris(bouton, panneau):
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(
                 None, genre, (x, y), Quartz.kCGMouseButtonRight if droit else 0))
             time.sleep(0.08)
+    v.widget.evaluate_js("choisir('cpu')")  # la mémoire est alors le premier petit relief
     f = bouton.window().frame()
     icone = (f.origin.x + f.size.width / 2, haut - f.origin.y - f.size.height / 2)
     clic(*icone)
@@ -117,7 +120,7 @@ def vraie_souris(bouton, panneau):
     time.sleep(1)
     verifier("le panneau reste ouvert", panneau.isVisible())
     c = panneau.frame()
-    ici = (c.origin.x + c.size.width / 2, haut - c.origin.y - c.size.height + 90)
+    ici = (c.origin.x + 240, haut - c.origin.y - c.size.height + 90)  # le relief de la mémoire
     clic(*ici)
     verifier("clic réel sur la mémoire", attendre(
         lambda: v.widget.evaluate_js("choix") == "ram" and panneau.isVisible(), 5))
@@ -144,7 +147,7 @@ def nouveautes(bouton, panneau):
     capture("5-reglages")
     etroite = bouton.window().frame().size.width
     dans("document.querySelector('#o-barre [data-cle=net]').click()")
-    verifier("capsule réseau ajoutée", attendre(lambda: b.icone.cles[-1:] == ["net"], 5))
+    verifier("repère réseau ajouté", attendre(lambda: b.icone.cles[-1:] == ["net"], 5))
     dans("document.querySelector('#o-couleur').click()")
     verifier("icône en couleur", attendre(lambda: b.icone.couleur, 5))
     dans("document.querySelector('#o-chiffre [data-cle=net]').click()")
@@ -259,11 +262,11 @@ def batterie_simulee(bouton, panneau):
     verifier("batterie prise en compte", attendre(lambda: c.instantane()["batterie"], 5))
     v.regler("barre", ["cpu", "ram", "disque", "batterie", "net"])
     v.regler("chiffre", "batterie")
-    verifier("cinq capsules dans la barre", attendre(
+    verifier("cinq repères dans la barre", attendre(
         lambda: len(b.icone.cles) == 5 and (b.titre or "").startswith("64"), 5))
     verifier("largeur raisonnable", bouton.window().frame().size.width < 100)
     AppHelper.callAfter(b.deplier, "batterie")
-    verifier("capsule Batterie", attendre(lambda: panneau.isVisible() and dans(
+    verifier("panneau sur la batterie", attendre(lambda: panneau.isVisible() and dans(
         "choix + document.querySelector('#batterie').hidden") == "batteriefalse", 5))
     time.sleep(3)
     print("batterie :", dans("[...document.querySelectorAll('#chiffres div, #batterie')]"
@@ -279,7 +282,7 @@ def batterie_simulee(bouton, panneau):
     del c._batterie
     v.regler("chiffre", None)
     v.regler("barre", ["cpu", "ram", "disque"])
-    verifier("retour à trois capsules", attendre(lambda: len(b.icone.cles) == 3, 5))
+    verifier("retour à trois repères", attendre(lambda: len(b.icone.cles) == 3, 5))
 
 
 def bilan_semaine(js, bouton):
@@ -663,9 +666,12 @@ def disque_externe(js):
         os.path.isdir(c) for c in v.disques.corbeilles()))
     lecteur = subprocess.Popen(["tail", "-f", os.path.join(volume, "Film", "rush.mov")],
                                stdout=subprocess.DEVNULL)
-    time.sleep(1)
-    r = v.disques.ejecter(ident)
-    print("retenu :", r)
+    for _ in range(6):  # macOS peut aussi retenir le disque, le temps de l'indexer
+        time.sleep(2)
+        r = v.disques.ejecter(ident)
+        print("retenu :", r)
+        if r["ok"] or r["court"] == "Utilisé par tail":
+            break
     verifier("éjection refusée, logiciel nommé", (r["ok"], r["court"]), (False, "Utilisé par tail"))
     lecteur.kill()
     lecteur.wait()
@@ -708,10 +714,13 @@ def pourquoi_ca_rame(js):
                        ".map(n => document.querySelector('#pq-' + n).innerText).join(' | ')"))
     capture("32-pourquoi")
     js("document.querySelector('#t-direct').click()")
+    v.epingler(True)
+    attendre(lambda: not v.widget.evaluate_js("document.hidden"), 5)
     v.widget.evaluate_js("choisir('cpu'); etendre(60)")
-    time.sleep(1.5)
-    verifier("applications d'une heure", v.widget.evaluate_js(
-        "(passe.applications ?? []).filter(Boolean).length") > 2)
+    # Un point par minute : en version courte, Vigie ne tourne que depuis deux minutes.
+    verifier("applications d'une heure", attendre(lambda: v.widget.evaluate_js(
+        "(passe?.applications ?? []).filter(Boolean).length"), 8))
+    v.epingler(False)
     v.pont_essai = app.Pont(v)
     v.pont_essai.ouvrir_moment(int(time.time()) - 120)
     verifier("le panneau ouvre le moment", attendre(
@@ -734,6 +743,11 @@ def ce_qui_vide_la_batterie(js):
         charge[0] -= .05
         return {"pourcentage": round(charge[0]), "secteur": False, "minutes": 200, "watts": -9.0,
                 "cycles": 87, "temperature": 30.5}
+    with v.energie._verrou:  # oublier la batterie prêtée plus haut
+        v.energie._minutes.clear()
+        v.energie._departs.clear()
+        v.energie._seance = v.energie._cours = v.energie._lecture = None
+    v.collecteur._impacts_apres = 0
     calcul = subprocess.Popen([sys.executable, "-c", "while True: pass"])
     v.collecteur._batterie = batterie
     try:
@@ -742,7 +756,8 @@ def ce_qui_vide_la_batterie(js):
             ((n, round(x, 1)) for n, x in lecture[1].items() if n), key=lambda a: -a[1])[:8])
         verifier("applications reconnues", bool(lecture) and sum(
             1 for n in lecture[1] if n) > 10)
-        attendre(lambda: (v.energie.decharges()["vue"] or {}).get("utilise", 0) >= 3, 90)
+        verifier("batterie entamée", attendre(
+            lambda: (v.energie.decharges()["vue"] or {}).get("utilise", 0) >= 4, 100))
     finally:
         calcul.kill()
         calcul.wait()
@@ -766,17 +781,79 @@ def ce_qui_vide_la_batterie(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def prevenir_a_la_fin(js):
+    """Un script lance deux commandes de suite, et TextEdit se ferme : deux fins, une bulle."""
+    b, present = v._barre, barre.present
+    barre.present = lambda: False  # personne devant l'écran
+    eveil = lambda: "Vigie attend" in subprocess.run(  # noqa: E731
+        ["pmset", "-g", "assertions"], capture_output=True, text=True).stdout
+    verifier("rien ne retient la veille", eveil(), False)
+    subprocess.run(["open", "-g", "-a", "TextEdit"], check=True)
+    script = subprocess.Popen([sys.executable, "-c", (
+        "import subprocess, time\n"
+        "for pause in (30, 0):\n"
+        "    p = subprocess.Popen(['yes'], stdout=subprocess.DEVNULL)\n"
+        "    time.sleep(28); p.kill(); p.wait(); time.sleep(pause)")])
+    try:
+        js("document.querySelector('#t-direct').click(); montrerBac('cpu')")
+        la_ligne = ("[...document.querySelectorAll('#procs-cpu li')]"
+                    ".find(l => l.querySelector('span').textContent === 'yes')")
+        verifier("la commande est listée", attendre(lambda: js("!!" + la_ligne), 12))
+        js(la_ligne + ".querySelector('.cloche').click()")
+        verifier("TextEdit suivi", attendre(lambda: v.suivi.suivre("TextEdit"), 15))
+        verifier("la commande est suivie", attendre(
+            lambda: js("document.querySelector('#suivis-liste').innerText.includes('yes')"), 5))
+        verifier("le Mac reste éveillé", attendre(eveil, 12))
+        print("suivi :", v.suivi.etat())
+        capture("35-suivi")
+        v.regler("eveil", False)
+        verifier("réglage coupé", attendre(lambda: not eveil(), 5))
+        v.regler("eveil", True)
+        verifier("script reconnu", bool(v.suivi._taches["yes"]._parents))
+        verifier("la première commande s'arrête", attendre(
+            lambda: v.suivi._taches["yes"].cpu == 0, 40))
+        subprocess.run(["pkill", "-x", "TextEdit"])
+        verifier("bulle de TextEdit", attendre(b.bulle.ouverte, 25))
+        verifier("seule", [f["nom"] for f in b._annoncees], ["TextEdit"])
+        time.sleep(.6)
+        capture("36-bulle-fermee")
+        script.wait(90)
+        verifier("le script a fini", attendre(lambda: len(b._annoncees) == 2, 40))
+    finally:
+        script.kill()
+        script.wait()
+    print("fins :", v.suivi.etat()["finies"])
+    verifier("le Mac peut dormir", attendre(lambda: not eveil(), 5))
+    time.sleep(12)
+    verifier("la bulle attend", b.bulle.ouverte())
+    capture("37-bulle-deux-fins")
+    AppHelper.callAfter(b.bulle.n.contentView().hitTest_((60, 20)).mouseUp_, None)
+    verifier("le panneau montre la fin", attendre(lambda: "yes a terminé" in (
+        v.widget.evaluate_js("document.querySelector('#detail').innerText") or ""), 8))
+    time.sleep(1)
+    capture("38-panneau-fin")
+    AppHelper.callAfter(b.panneau.fermer)
+    attendre(lambda: not b.panneau.ouvert(), 5)
+    AppHelper.callAfter(lambda: b.bulle.montrer(
+        b.element.button(), "fin", "Essai", "", "fin", attendre=v.suivi.vues))
+    time.sleep(11)
+    verifier("toujours là", b.bulle.ouverte())
+    barre.present = lambda: True
+    verifier("partie une fois vue", attendre(lambda: not b.bulle.ouverte(), 15))
+    barre.present = present
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
         js("document.querySelector('#t-%s').click()" % onglet)
         time.sleep(1.5)
-        js("eau.definirGouttes(0, [{id: '%s', taille: .1, nom: '', valeur: ''}]);"
-           "eau.definirGouttes(1, [{id: '%s', taille: .1, nom: '', valeur: ''}])" % (onglet, onglet))
+        js("relief.definirGroupes(0, [{id: '%s', part: .1, nom: '', valeur: ''}]);"
+           "relief.definirGroupes(1, [{id: '%s', part: .1, nom: '', valeur: ''}])" % (onglet, onglet))
     js("document.querySelector('#t-direct').click()")
     time.sleep(2)
-    verifier("liquide intact", js(
-        "eau.bacs.every(b => b.surface.every(Number.isFinite)) && eau.gouttes.every(g => g.x + g.y > 0)"))
+    verifier("relief intact", js("!relief.gl || relief.socles.every(s => s.h0.every(Number.isFinite))"
+                                 " && relief.groupes.every(g => Number.isFinite(g.x + g.y))"))
 
 
 def desinstallation(js):
@@ -795,7 +872,7 @@ def desinstallation(js):
     debut = time.time()
     js("document.querySelector('#t-applications').click()")
     verifier("applications mesurées", attendre(
-        lambda: v.applications.etat()["etat"] == "fini", 200))
+        lambda: v.applications.etat()["etat"] == "fini", 300))  # lent sur le Mac Intel
     apps = v.applications.etat()["apps"]
     print("applications en %d s :" % (time.time() - debut),
           [(a["nom"], a["version"], round((a["octets"] or 0) / 1e6), a["ouverte"]) for a in apps])
@@ -832,6 +909,51 @@ def desinstallation(js):
               "en %.1f s" % (time.time() - debut), r)
         verifier("vraie application à la corbeille", r["ok"] and not os.path.exists(chemin))
     js("document.querySelector('#t-direct').click()")
+
+
+def allure(js):
+    """Photos de la fenêtre, du panneau et de l'icône, en sombre puis en clair."""
+    bouton, w = v._barre.element.button(), v.widget.native
+    AppHelper.callAfter(AppKit.NSApp.activateIgnoringOtherApps_, True)
+    time.sleep(6)
+    capture("40-fenetre")
+    js("document.querySelector('.bac[data-cle=cpu] .prise').click()")
+    verifier("un relief s'ouvre", attendre(lambda: js("ouvert") == "cpu", 5))
+    time.sleep(3)
+    capture("41-processeur")
+    for onglet in ("stockage", "nettoyage", "machine"):
+        js("document.querySelector('#t-%s').click()" % onglet)
+        time.sleep(3)
+        capture("42-" + onglet)
+    js("document.querySelector('#t-direct').click()")
+    vraie_souris(bouton, w)
+    time.sleep(1)  # un clic qui suit de près une fermeture ne rouvre pas le panneau
+    for apparence in ("Aqua", "DarkAqua"):
+        AppHelper.callAfter(AppKit.NSApp.setAppearance_, AppKit.NSAppearance.appearanceNamed_(
+            "NSAppearanceName" + apparence))
+        if not w.isVisible():
+            AppHelper.callAfter(bouton.performClick_, None)
+        verifier("panneau ouvert", attendre(w.isVisible, 5))
+        time.sleep(4)
+        capture("43-panneau-" + apparence)
+    print("erreurs du panneau :", v.widget.evaluate_js("JSON.stringify(erreurs)"))
+    AppHelper.callAfter(v._barre.panneau.fermer)
+    attendre(lambda: not w.isVisible(), 5)
+
+
+def essai_court():
+    """Seulement ce qui vient de changer : les minutes de Mac sont comptées."""
+    js = v.principale.evaluate_js
+    verifier("mesures reçues", attendre(lambda: v.collecteur.instantane()))
+    verifier("interface vivante", attendre(lambda: "%" in (
+        js("document.querySelector('#cpu-total').textContent") or "")))
+    for f in (allure, prevenir_a_la_fin):
+        try:
+            f(js)
+        except Exception:
+            traceback.print_exc()
+            rates.append("exception dans " + f.__name__)
+    print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 
 
 def essai():
@@ -878,7 +1000,7 @@ def essai():
     time.sleep(3)
     print("panneau :", dans("[...document.querySelectorAll('.bac strong, .ligne')].map(n => "
                             "n.textContent + (n.querySelector('img')?.naturalWidth ?? '')).join(' | ')"))
-    print("erreurs du panneau :", dans("JSON.stringify(erreurs)"), "carte graphique :", dans("!!eau.gl"))
+    print("erreurs du panneau :", dans("JSON.stringify(erreurs)"), "carte graphique :", dans("!!relief.gl"))
     dans("document.querySelector('#ram').click()")
     time.sleep(2)
     cliquer()
@@ -915,9 +1037,9 @@ def essai():
     verifier("le panneau s'ouvre sans la fenêtre", attendre(lambda: w.isVisible(), 5))
     consommation("panneau ouvert")
 
-    print("carte graphique utilisée :", js("!!eau.gl"))
+    print("carte graphique utilisée :", js("!!relief.gl"))
     dans("pywebview.api.ouvrir('cpu')")
-    verifier("le panneau ouvre un réservoir", attendre(lambda: js("ouvert") == "cpu", 5))
+    verifier("le panneau ouvre le détail", attendre(lambda: js("ouvert") == "cpu", 5))
     verifier("la fenêtre revient", attendre(lambda: p.isVisible(), 5))
     verifier("et le panneau se referme", attendre(lambda: not w.isVisible(), 5))
     verifier("Vigie revient dans le Dock", politique(), AppKit.NSApplicationActivationPolicyRegular)
@@ -939,6 +1061,7 @@ def essai():
     caches_montage(js)
     disque_externe(js)
     pourquoi_ca_rame(js)
+    prevenir_a_la_fin(js)
     ce_qui_vide_la_batterie(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
@@ -973,7 +1096,7 @@ def essai():
 
 def fil():
     try:
-        essai()
+        essai_court() if os.environ.get("ESSAI") == "court" else essai()
     except Exception:
         traceback.print_exc()
         rates.append("exception")
