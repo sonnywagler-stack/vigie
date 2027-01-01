@@ -49,6 +49,13 @@ change en tête de `vigie/nouveautes.json`, puis fusionner sur la branche par d�
     déplacé beaucoup de mémoire vers le disque.
   - Vigie garde des noms d'applications et des chiffres, sur ce Mac et pour un jour. Elle
     ne voit pas une application qui se fige seule pendant que le reste va bien.
+- **Bilan, batterie** : ce qui a vidé la batterie, pour chaque décharge de la semaine.
+  Vigie répartit la charge perdue entre les applications, l'écran avec macOS, et la veille.
+  - macOS ne donne pas les watts d'une application : c'est une estimation. Vigie compare
+    la puissance que fournit la batterie à l'impact énergétique de chaque application,
+    celui du Moniteur d'activité, lu une fois par minute quand le Mac est débranché.
+  - L'estimation se précise avec le temps passé sur batterie. Ces relevés restent sur ce
+    Mac et s'effacent après une semaine.
 - **Bilan, 7 jours** : ce qui a changé sur le disque, le trafic réseau, l'autonomie
   réelle, le travail du processeur jour par jour, et les applications qui en ont pris le
   plus.

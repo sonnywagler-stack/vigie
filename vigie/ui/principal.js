@@ -26,7 +26,7 @@ function places() {
     presents.forEach((_, i) => { sortie[i] = { x, l: poids[i] * unite, a: 1 }; x += poids[i] * unite + vide; });
     sortie[NET].x = total;
   } else {
-    sortie[vue === "nettoyage" ? NET : jourVu() ? bacDuMoment() : DISQUE] = { x: 0, l: G, a: 1 };
+    sortie[vue === "nettoyage" ? NET : jourVu() ? bacDuMoment() : vue === "bilan" && epoque === "batterie" ? BATTERIE : DISQUE] = { x: 0, l: G, a: 1 };
   }
   return sortie;
 }
@@ -246,7 +246,7 @@ function legende(ul, lignes) {
     return el("li", { title: nom }, i, el("span", {}, nom), el("b", {}, valeur));
   }));
 }
-const enseignes = { cpu: "var(--cpu)", ram: "var(--ram)" };
+const enseignes = { cpu: "var(--cpu)", ram: "var(--ram)", batterie: "var(--batterie)" };
 
 function listeProcessus(ol, liste, tri, bac) {
   const max = Math.max(1e-9, ...liste.map((p) => p[tri]));
@@ -262,13 +262,15 @@ function listeProcessus(ol, liste, tri, bac) {
       li = neuf;
     }
     li.children[0].textContent = p.nom;
-    li.children[1].textContent = tri === "cpu" ? pct(p.cpu) : memoire(p.memoire);
+    li.children[1].textContent = tri === "cpu" ? pct(p.cpu) : tri === "watts" ? watts(p.watts) : memoire(p.memoire);
     $("i", li).style.width = `${100 * p[tri] / max}%`;
   });
 }
 
 function gouttesProcessus(m) {
   if (jourVu()) return gouttesMoment();
+  if (dechargeVue()) return gouttesDecharge();
+  gouttesBatterie(m);
   const infos = (p, nombreAffiche) => ({ id: p.nom, nom: p.nom, valeur: nombreAffiche, titre: p.nom, detail: `${pct(p.cpu)} du processeur, ${memoire(p.memoire)}` });
   eau.definirGouttes(CPU, m.applications.cpu.filter((p) => p.cpu >= .5).map((p) => ({ ...infos(p, pct(p.cpu)), taille: Math.min(1.2, p.cpu / 100) * .5 })));
   eau.definirGouttes(RAM, m.applications.memoire.map((p) => ({ ...infos(p, memoire(p.memoire)), taille: p.memoire / m.ram.total * 1.6 })));
@@ -299,6 +301,7 @@ function dessinerBacs(m) {
   $(".bac[data-cle=disque] .nom").textContent = externe?.nom ?? "Stockage";
   if (m.batterie) texteBac("bat", pct(m.batterie.pourcentage), etatBatterie(m.batterie));
   if (jourVu()) niveauMoment();
+  if (dechargeVue()) niveauDecharge();
 
   // L'agitation dit l'activité : plus ça travaille, plus ça ondule.
   eau.bacs[CPU].agitation = 1 + cpu / 12;
@@ -314,6 +317,8 @@ function dessiner(m) {
   $(".verdict p").textContent = $(".verdict p").title = m.verdict.detail;
   if (prete !== m.version_prete) { prete = m.version_prete; nommerMaj(); }
   suivreExternes(m.externes);
+  $("[data-epoque=batterie]").hidden = !m.batterie;
+  if (!m.batterie && epoque === "batterie") choisirEpoque("jour");
   dessinerBacs(m);
   gouttesProcessus(m);
 
@@ -337,10 +342,12 @@ function dessiner(m) {
     legende($("#bat-legende"), [[null, "État", etatBatterie(b)], [null, b.watts > 0 ? "Charge" : "Consommation", b.watts ? `${nombre(Math.abs(b.watts), 1)} W` : null],
       [null, "Température", b.temperature ? `${nombre(b.temperature)} °C` : null], [null, "Cycles de charge", b.cycles], [null, "Santé", fiche?.sante_batterie ? pct(fiche.sante_batterie) : null]]);
     if (!fiche) api().machine().then((f) => (fiche ??= f));
+    $("#bat-partage").hidden = !b.partage?.apps.length;
+    if (b.partage) listeProcessus($("#procs-bat"), [...b.partage.apps.slice(0, 4), { nom: "Écran, Wi-Fi et macOS", watts: b.partage.systeme }], "watts", BATTERIE);
   }
   if (vue === "stockage") dessinerStockage(m);
   if (vue === "machine") dessinerFiche(m);
-  if (vue === "bilan" && performance.now() - (jourVu() ? journeeLue : bilanLu) > 60000) lireEpoque();
+  if (vue === "bilan" && performance.now() - { jour: journeeLue, semaine: bilanLu, batterie: dechargesLues }[epoque] > 60000) lireEpoque();
   ecrireTemps(m);
 }
 

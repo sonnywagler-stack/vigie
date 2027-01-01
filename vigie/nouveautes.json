@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.13",
+    "points": [
+      "Ce qui vide la batterie : débranchez votre Mac, et Vigie estime ce que prend chaque application.",
+      "Dans l'onglet Bilan, Batterie montre chaque décharge de la semaine, avec la part de l'écran, des applications et de la veille.",
+      "Vigie calcule aussi combien de temps la batterie aurait tenu sans l'application la plus gourmande.",
+      "Dans le panneau, la batterie affiche les applications qui consomment le plus, en watts. Survolez sa courbe pour remonter le temps.",
+      "L'alerte de batterie faible nomme l'application qui consomme le plus."
+    ]
+  },
+  {
     "version": "1.12",
     "points": [
       "Pourquoi ça a ramé ? L'onglet Bilan montre vos dernières 24 heures et nomme l'application en cause à chaque ralentissement.",

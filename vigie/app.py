@@ -15,6 +15,7 @@ from vigie import VERSION
 from vigie.applications import Applications
 from vigie.bilan import Bilan
 from vigie.causes import Causes
+from vigie.energie import Energie
 from vigie.disques import Disques
 from vigie.doublons import Doublons
 from vigie.maj import MiseAJour, nouveautes_installees
@@ -247,6 +248,8 @@ class Pont:
         champ = {"cpu": "apps", "ram": "memoires"}.get(connus[0]) if connus else None
         if champ:  # au passage de la souris, le panneau nomme les applications d'alors
             serie["applications"] = self._v.causes.a_chaque_point(champ, serie)
+        elif connus == ["batterie"]:
+            serie["applications"] = self._v.energie.a_chaque_point(serie)
         return serie
 
     def journee(self):
@@ -255,6 +258,13 @@ class Pont:
     def ouvrir_moment(self, instant, duree=60):
         """Montre dans la grande fenêtre ce qui se passait à ce point d'une courbe."""
         self._v.ouvrir("moment", self._v.causes.pire_minute(int(instant), int(duree)))
+
+    def decharges(self, ident=None):
+        """Ce qui a vidé la batterie. `ident` : la décharge à détailler, sinon la dernière."""
+        return self._v.energie.decharges(ident)
+
+    def ouvrir_energie(self, instant=None):
+        self._v.ouvrir("energie", int(instant) if instant else None)
 
     def reglages(self):
         return self._v.reglages()
@@ -298,7 +308,8 @@ class Vigie:
         disque = os.statvfs(VOLUME)
         self.bilan.amorcer(journal.minutes(), disque.f_blocks * disque.f_frsize)
         self.causes = Causes(os.path.join(DONNEES, "causes.json"), coeurs=psutil.cpu_count())
-        self.collecteur = Collecteur(journal, self.bilan, self.causes)
+        self.energie = Energie(os.path.join(DONNEES, "energie.json"))
+        self.collecteur = Collecteur(journal, self.bilan, self.causes, self.energie)
         self.collecteur.abonner(self._relever)
         self.collecteur.abonner(self._guetter_version)
         self._releve_apres = time.time() + 600  # laisse le Mac démarrer tranquille
@@ -369,9 +380,10 @@ class Vigie:
             self._sur_le_fil(self.principale.native.deminiaturize_, None)
         if destination:
             self.principale.evaluate_js("%s(%s)" % (
-                {"version": "montrerVersion", "moment": "montrerMoment"}.get(destination)
+                {"version": "montrerVersion", "moment": "montrerMoment",
+                 "energie": "montrerEnergie"}.get(destination)
                 or ("montrerOnglet" if destination in ONGLETS else "montrerBac"),
-                json.dumps(instant if destination == "moment" else destination)))
+                json.dumps(instant if destination in ("moment", "energie") else destination)))
 
     def ouvrir_ailleurs(self, destination):
         """Depuis le fil principal, que `evaluate_js` ne doit pas bloquer."""
@@ -450,6 +462,7 @@ class Vigie:
         self.collecteur.journal.enregistrer()
         self.bilan.enregistrer()
         self.causes.enregistrer()
+        self.energie.enregistrer()
 
     # --- Bilan de la semaine ----------------------------------------------
 

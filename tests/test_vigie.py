@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from vigie import (VERSION, applications, bilan, causes, doublons, maj, mesures, nettoyage,  # noqa: E402
+from vigie import (VERSION, applications, bilan, causes, doublons, energie, maj, mesures, nettoyage,  # noqa: E402
                    disques, montage, oublies, restes)
 
 VM_STAT = """Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -625,6 +625,205 @@ class PourquoiCaRame(unittest.TestCase):
         self.assertEqual((points[0], points[-2]), (None, [("Safari", 6), ("Figma", 3)]))
         jour = self.c.a_chaque_point("memoires", self.j.serie(("ram",), 1440))
         self.assertEqual((len(jour), jour[-1][0]), (288, ("Safari", 900)))
+
+
+class CeQuiVideLaBatterie(unittest.TestCase):
+    """Un Mac simulé : tant de watts au repos, et tant par point d'impact énergétique."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.heure, self.charge, self.vrai = [1.7e9 // 60 * 60], 96.0, {}
+        self.e = self.ouvrir()
+
+    def ouvrir(self):
+        return energie.Energie(os.path.join(self.tmp, "energie.json"), lambda: self.heure[0])
+
+    def vivre(self, minutes, apps, repos=4.5, facteur=.04, top=True, watts=True, pas=5):
+        puissance = repos + facteur * sum(apps.values())
+        for s in range(0, minutes * 60, pas):
+            self.charge -= puissance * pas / 3600
+            for nom, v in apps.items():
+                self.vrai[nom] = self.vrai.get(nom, 0) + facteur * v * pas / 3600
+            self.e.ajouter({"pourcentage": round(self.charge), "secteur": False,
+                            "watts": -puissance if watts else None})
+            self.e.applications([{"nom": n, "cpu": v} for n, v in apps.items()])
+            if top and s % 60 == 20:
+                self.e.impacts(dict(apps))
+            self.heure[0] += pas
+
+    def brancher(self, minutes, charge):
+        self.e.ajouter({"pourcentage": round(self.charge), "secteur": True, "watts": 40.0})
+        self.heure[0] += minutes * 60
+        self.charge = charge
+        self.e.ajouter({"pourcentage": charge, "secteur": True, "watts": 0.0})
+
+    CALME = {"Safari": 12, "Affichage de macOS": 9}
+    CHARGE = {"Google Chrome": 90, "Safari": 5, "Affichage de macOS": 25}
+    MONTAGE = {"Final Cut Pro": 250, "Affichage de macOS": 30}
+
+    def journee(self, **options):
+        for _ in range(4):
+            self.vivre(20, self.CALME, **options)
+            self.vivre(15, self.CHARGE, **options)
+            self.vivre(10, self.MONTAGE, **options)
+
+    def test_lecture_de_top(self):
+        texte = ("Processes: 612 total\n\nPID    POWER\n1      0.0\n412    0.0\n\n"
+                 "Processes: 613 total\nLoad Avg: 2.1, 2.0, 1.9\n\nPID    POWER \n"
+                 "412    61.3 \n97345* 4.0  \n0      0.0\n1      12\n")
+        self.assertEqual(mesures.lire_impacts(texte), {412: 61.3, 97345: 4, 0: 0, 1: 12})
+        self.assertEqual(mesures.lire_impacts(""), {})
+        self.assertEqual(mesures.lire_impacts("invalid argument -- power"), {})
+
+    def test_impacts_par_application(self):
+        c = mesures.Collecteur(energie=self.e)
+        c._noms = {7: "Safari", 8: "Safari", 9: "Figma"}
+        for sortie, attendu in (
+                (b"PID POWER\n7 0.0\n\nPID POWER\n7 2.5\n8 1.5\n9 3.0\n55 1.0\n0 0.5\n",
+                 {"Safari": 4, "Figma": 3, None: 1, "Noyau de macOS": .5}),
+                (b"PID POWER\n7 0.0\n9 0.0\n", None), (b"", None)):
+            self.e._lecture = None
+            with mock.patch.object(mesures.subprocess, "Popen") as lance:
+                lance.return_value.communicate.return_value = (sortie, None)
+                c._lire_impacts()
+            self.assertEqual(self.e._lecture and self.e._lecture[1], attendu)
+        self.assertGreater(c._impacts_apres, time.monotonic() + 1000)
+
+    def test_part_de_chacune(self):
+        self.journee()
+        vue = self.e.decharges()["vue"]
+        parts = {p["nom"] or p["genre"]: p["points"] for p in vue["parts"]}
+        self.assertEqual((vue["de"], vue["a"]), (96, round(self.charge)))
+        self.assertAlmostEqual(sum(parts.values()), vue["utilise"], delta=.1)
+        for nom in ("Google Chrome", "Final Cut Pro", "Safari"):  # batterie de 100 Wh
+            self.assertAlmostEqual(parts[nom], self.vrai[nom], delta=.15 * self.vrai[nom] + .3)
+        self.assertEqual(vue["parts"][0]["genre"], "systeme")
+        self.assertIn("Sans Final Cut Pro, la batterie aurait tenu environ", vue["phrase"])
+        self.assertIn("baisser la luminosité", vue["phrase"])
+        self.assertEqual(vue["actives"], 180)
+
+    def test_apprend_ce_que_vaut_ce_mac(self):
+        """Sur un Mac Intel, le même travail coûte bien plus cher."""
+        for facteur in (.02, .1):
+            self.setUp()
+            self.journee(facteur=facteur)
+            groupes = [[m for _, m in g] for g in self.e._seances()[0].values()]
+            self.assertAlmostEqual(energie.etalonner(groupes), facteur, delta=.15 * facteur)
+        self.assertEqual(energie.etalonner([]), energie.PAR_IMPACT)
+
+    def test_sans_puissance_ni_impact(self):
+        self.journee(top=False, watts=False)
+        vue = self.e.decharges()["vue"]
+        self.assertEqual([p["nom"] for p in vue["parts"] if p["genre"] == "app"],
+                         ["Final Cut Pro", "Google Chrome", "Safari"])
+        self.assertAlmostEqual(sum(p["points"] for p in vue["parts"]), vue["utilise"], delta=.1)
+
+    def test_veille(self):
+        self.vivre(60, self.CALME)
+        avant = round(self.charge)
+        self.heure[0] += 5 * 3600
+        self.charge -= 9
+        self.vivre(30, self.CALME)
+        vue = self.e.decharges()["vue"]
+        veille = next(p for p in vue["parts"] if p["genre"] == "veille")
+        self.assertAlmostEqual(veille["points"], 9, delta=1)
+        self.assertEqual((veille["minutes"], vue["actives"]), (300, 90))
+        self.assertIn("En veille, ce Mac a perdu", vue["conseil"])
+        self.assertEqual([p[3] for p in vue["points"] if p[3]], [energie.VEILLE])
+        self.assertLess(vue["a"], avant - 8)
+
+    def test_recharge_en_dormant(self):
+        self.vivre(40, self.CHARGE)
+        self.heure[0] += 3600
+        self.charge = 94
+        self.vivre(40, self.CHARGE)
+        d = self.e.decharges()["decharges"]
+        self.assertEqual([(x["de"], x["en_cours"]) for x in d], [(94, True), (96, False)])
+
+    def test_branche_puis_debranche(self):
+        self.vivre(40, self.MONTAGE)
+        self.brancher(60, 100)
+        r = self.e.decharges()
+        self.assertEqual((r["sur_batterie"], len(r["decharges"])), (False, 1))
+        self.assertIsNone(self.e.en_ce_moment())
+        self.vivre(2, self.CALME)
+        r = self.e.decharges()
+        # À peine débranché, la décharge d'avant en dit plus long.
+        self.assertEqual((r["vue"]["de"], r["decharges"][0]["en_cours"]), (96, True))
+        ancienne = r["decharges"][1]["debut"]
+        self.vivre(30, self.CALME)
+        self.assertEqual(self.e.decharges()["vue"]["de"], 100)
+        self.assertEqual(self.e.decharges(ancienne)["vue"]["debut"], ancienne)
+        self.assertEqual(self.e.decharges(12)["vue"]["de"], 100)
+
+    def test_vigie_rouverte(self):
+        self.vivre(30, self.CHARGE)
+        self.e.enregistrer()
+        self.heure[0] += 1800
+        self.charge -= 3
+        self.e = self.ouvrir()
+        self.vivre(30, self.CHARGE)
+        r = self.e.decharges()
+        self.assertEqual((len(r["decharges"]), r["vue"]["de"]), (1, 96))
+        fermee = next(p for p in r["vue"]["parts"] if p["genre"] == "fermee")
+        self.assertAlmostEqual(fermee["points"], 3, delta=1)
+        self.e.enregistrer()
+        self.heure[0] += 20 * 3600  # trop long pour savoir ce qui s'est passé
+        self.charge -= 5
+        self.e = self.ouvrir()
+        self.vivre(30, self.CHARGE)
+        self.assertEqual(len(self.e.decharges()["decharges"]), 2)
+
+    def test_reveil_sur_secteur(self):
+        """La batterie lue juste au réveil date d'avant la veille."""
+        self.vivre(30, self.CHARGE)
+        fin = self.e.decharges()["vue"]["fin"]
+        self.heure[0] += 8 * 3600
+        self.e.ajouter({"pourcentage": round(self.charge), "secteur": False, "watts": -5.0})
+        self.heure[0] += 2
+        self.brancher(1, 100)
+        self.assertEqual(self.e.decharges()["vue"]["fin"], fin)
+
+    def test_garde_une_semaine(self):
+        vide = self.e.decharges()
+        self.assertEqual((vide["decharges"], vide["vue"]), ([], None))
+        self.journee()
+        self.brancher(30, 100)
+        pareil = self.e.decharges()
+        self.assertEqual(self.ouvrir().decharges(), pareil)
+        json.dumps(pareil)
+        self.heure[0] += 8 * 86400
+        self.vivre(20, self.CALME)
+        self.assertEqual(len(self.e.decharges()["decharges"]), 1)
+        self.assertEqual(len(self.e._departs), 1)
+        for abime in ("[]", "{", '{"noms": 1}', '{"noms": [], "departs": {}, "minutes": '
+                      '[[1, 1, 90, 5, 1, 2, 0, []]]}'):
+            with open(os.path.join(self.tmp, "energie.json"), "w") as f:
+                f.write(abime)
+            self.assertEqual(self.ouvrir().decharges()["decharges"], [])
+
+    def test_en_ce_moment(self):
+        self.assertIsNone(self.e.en_ce_moment())
+        self.journee()
+        direct = self.e.en_ce_moment()
+        self.assertEqual(direct["apps"][0]["nom"], "Final Cut Pro")
+        self.assertAlmostEqual(direct["apps"][0]["watts"], 10, delta=1.5)
+        self.assertAlmostEqual(direct["systeme"], 5.7, delta=1.5)
+        b = {"pourcentage": 9, "minutes": 20, "secteur": False, "partage": direct}
+        self.assertEqual(mesures._plus_gourmande(b), " Final Cut Pro consomme le plus.")
+        self.assertEqual(mesures._plus_gourmande(dict(b, partage=None)), "")
+
+    def test_points_d_une_courbe(self):
+        journal = mesures.Journal(None, lambda: self.heure[0])
+        for _ in range(30):
+            journal.ajouter({"batterie": self.charge})
+            self.vivre(1, self.CHARGE)
+        serie = journal.serie(("batterie",), 60)
+        points = self.e.a_chaque_point(serie)
+        self.assertEqual(len(points), len(serie["valeurs"]["batterie"]))
+        self.assertIsNone(points[0])
+        self.assertEqual(points[-2][0][0], "Google Chrome")
 
 
 class Desinstallation(unittest.TestCase):

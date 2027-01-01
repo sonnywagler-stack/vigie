@@ -138,10 +138,10 @@ function viser(x, valeurs = []) {
     g.append(c);
   });
 }
-const survoler = (x) => { visee = x; resumer(!trace); if (derniere && ["cpu", "ram"].includes(choix)) lister(); };
+const survoler = (x) => { visee = x; resumer(!trace); if (derniere && ["cpu", "ram", "batterie"].includes(choix)) lister(); };
 courbe.addEventListener("pointermove", (e) => survoler(e.clientX - courbe.getBoundingClientRect().left));
 courbe.addEventListener("pointerleave", () => survoler(null));
-courbe.addEventListener("click", () => { const v = applicationsVisees(); if (v) api().ouvrir_moment(v.instant, passe.pas); });
+courbe.addEventListener("click", () => { const v = applicationsVisees(); if (!v) return; if (choix === "batterie") api().ouvrir_energie(v.instant); else api().ouvrir_moment(v.instant, passe.pas); });
 
 async function lirePasse(force) {
   const m = duree1(), pour = `${choix} ${m}`;
@@ -258,11 +258,13 @@ function montrer(titre, liste, vide = "") {
     if ($("b", l).textContent !== v) $("b", l).textContent = v;
   });
 }
+const watts = (v) => `${nombre(v, 1)} W`;
 const lignesApps = (apps, valeur) => apps.map((a) => ({ cle: `${choix} ${a.nom}`, app: a.nom, texte: a.nom, valeur: valeur(a) }));
 function lister() {
   const m = derniere, c = complement[choix], alors = applicationsVisees();
   if (alors) return montrer(`À ${heure(alors.instant)}`, lignesApps((alors.applications ?? []).map(([nom, v]) => ({ nom, v })),
-    ({ v }) => (choix === "cpu" ? pct(v * m.cpu.coeurs.length) : memoire(v * 1e6))), "Vigie n'a pas retenu les applications de ce moment.");
+    ({ v }) => (choix === "batterie" ? watts(v) : choix === "cpu" ? pct(v * m.cpu.coeurs.length) : memoire(v * 1e6))),
+    choix === "batterie" ? "Sur secteur, ou Vigie ne mesurait pas encore." : "Vigie n'a pas retenu les applications de ce moment.");
   if (choix === "ram") return montrer("Applications les plus gourmandes", lignesApps(m.applications.memoire.slice(0, 3), (a) => memoire(a.memoire)));
   if (choix === "disque") return montrer("Libérer de la place", [
     { cle: "voir", texte: "Voir ce qui prend de la place", valeur: "", action: () => api().ouvrir("stockage") },
@@ -271,7 +273,13 @@ function lister() {
       : [{ cle: "applications", texte: "Désinstaller des applications", valeur: "", action: () => api().ouvrir("applications") }])]);
   if (choix === "net") return montrer("Applications sur le réseau", lignesApps(c?.applications ?? [], (a) => `↓ ${debit(a.recu)}  ↑ ${debit(a.envoye)}`),
     c?.applications ? "Aucun échange notable en ce moment." : "Mesure en cours…");
-  if (choix === "batterie" && c?.accessoires?.length) return montrer("Batterie des accessoires", c.accessoires.slice(0, 3).map((a) => ({ cle: `accessoire ${a.nom}`, texte: a.nom, valeur: pct(a.pourcentage) })));
+  if (choix === "batterie") {
+    // Débranché, ce qui vide la batterie passe d'abord. L'accessoire le plus faible garde une ligne.
+    const acc = [...(c?.accessoires ?? [])].sort((a, b) => a.pourcentage - b.pourcentage).map((a) => ({ cle: `accessoire ${a.nom}`, texte: a.nom, valeur: pct(a.pourcentage) }));
+    const apps = lignesApps((m.batterie.partage?.apps ?? []).filter((a) => a.watts >= .1).slice(0, acc.length ? 2 : 3), (a) => watts(a.watts));
+    if (apps.length) return montrer(acc.length ? "Ce qui consomme, et vos accessoires" : "Ce qui vide la batterie", [...apps, ...acc.slice(0, 3 - apps.length)]);
+    if (acc.length) return montrer("Batterie des accessoires", acc.slice(0, 3));
+  }
   montrer("Applications les plus actives", lignesApps(m.applications.cpu.slice(0, 3), (a) => pct(a.cpu)));
 }
 

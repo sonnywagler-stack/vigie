@@ -12,7 +12,7 @@ const valeurA = (serie, minute) => journee[serie][minute - journee.debut] ?? nul
 const ralentissementA = (minute) => journee.ralentissements.find((r) => minute >= r.debut && minute <= r.fin);
 const bacDuMoment = () => (ralentissementA(moment())?.cause === "ram" ? RAM : CPU);
 
-function lireEpoque() { return epoque === "jour" ? lireJournee() : lireBilan(); }
+function lireEpoque() { return { jour: lireJournee, semaine: lireBilan, batterie: lireDecharges }[epoque](); }
 async function lireJournee() {
   journeeLue = performance.now();
   const premiere = !journee;
@@ -26,8 +26,11 @@ function choisirEpoque(nom) {
   document.querySelectorAll("#bi-epoques button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.epoque === nom));
   document.querySelectorAll("#bilan .pour-jour").forEach((n) => (n.hidden = nom !== "jour"));
   document.querySelectorAll("#bilan .pour-semaine").forEach((n) => (n.hidden = nom !== "semaine"));
+  $("#bilan .pour-batterie").hidden = nom !== "batterie";
+  $("#en").hidden = nom !== "batterie" || !decharges?.vue;
 }
 document.querySelectorAll("#bi-epoques button").forEach((b) => (b.onclick = () => {
+  dechargeVoulue = null;
   choisirEpoque(b.dataset.epoque);
   $("#bilan").scrollTop = 0;
   classer();

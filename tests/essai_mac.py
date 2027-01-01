@@ -719,6 +719,53 @@ def pourquoi_ca_rame(js):
     js("document.querySelector('#t-direct').click()")
 
 
+def ce_qui_vide_la_batterie(js):
+    """Le Mac d'essai n'a pas de batterie : on lui en prête une, qui se vide pour de vrai."""
+    debut = time.time()
+    lus = mesures.lire_impacts(mesures.commande(
+        "top", "-l", "2", "-s", "3", "-F", "-R", "-stats", "pid,power",
+        delai=40).decode("utf-8", "replace"))
+    print("top : %d processus en %.1f s, impacts %s" % (
+        len(lus), time.time() - debut, sorted(lus.values())[-5:]))
+    verifier("impacts énergétiques", len(lus) > 50 and max(lus.values()) > 0)
+    lire, charge = v.collecteur._batterie, [80.0]
+
+    def batterie():
+        charge[0] -= .05
+        return {"pourcentage": round(charge[0]), "secteur": False, "minutes": 200, "watts": -9.0,
+                "cycles": 87, "temperature": 30.5}
+    calcul = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+    v.collecteur._batterie = batterie
+    try:
+        lecture = attendre(lambda: v.energie._lecture, 60)
+        print("lecture :", lecture and sorted(
+            ((n, round(x, 1)) for n, x in lecture[1].items() if n), key=lambda a: -a[1])[:8])
+        verifier("applications reconnues", bool(lecture) and sum(
+            1 for n in lecture[1] if n) > 10)
+        attendre(lambda: (v.energie.decharges()["vue"] or {}).get("utilise", 0) >= 3, 90)
+    finally:
+        calcul.kill()
+        calcul.wait()
+    vue = v.energie.decharges()["vue"]
+    print("décharge :", {c: x for c, x in vue.items() if c not in ("points", "noms")})
+    print("en direct :", v.energie.en_ce_moment())
+    verifier("Python consomme", "python" in " ".join(
+        p["nom"].lower() for p in vue["parts"] if p["nom"]))
+    js("document.querySelector('#t-direct').click(); montrerBac('batterie')")
+    time.sleep(3)
+    capture("33-batterie-direct")
+    js("document.querySelector('#vers-batterie').click()")
+    verifier("page de la batterie", attendre(
+        lambda: js("document.querySelectorAll('#en-parts li').length") >= 2, 8))
+    time.sleep(3)
+    print("page :", js("['titre', 'detail', 'quand', 'phrase', 'parts']"
+                       ".map(n => document.querySelector('#en-' + n).innerText).join(' | ')"))
+    capture("34-batterie")
+    v.collecteur._batterie = lire
+    attendre(lambda: not v.collecteur.instantane()["batterie"], 5)
+    js("document.querySelector('#t-direct').click()")
+
+
 def tous_les_onglets(js):
     """Des applications apparaissent pendant qu'un autre onglet est ouvert (vu sur un vrai Mac)."""
     for onglet in ("stockage", "nettoyage", "machine", "bilan"):
@@ -892,6 +939,7 @@ def essai():
     caches_montage(js)
     disque_externe(js)
     pourquoi_ca_rame(js)
+    ce_qui_vide_la_batterie(js)
     tous_les_onglets(js)
     print("erreurs de la fenêtre :", js("JSON.stringify(erreurs)"))
 

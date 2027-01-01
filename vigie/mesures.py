@@ -169,6 +169,15 @@ def regrouper(procs, trouver):
     return list(groupes.values()), dossiers
 
 
+def lire_impacts(texte):
+    """Impact énergétique de chaque processus, {pid: valeur}, d'après `top`.
+
+    La première des deux lectures ne vaut rien : elle sert de point de départ à la seconde.
+    """
+    return {int(pid): float(v) for pid, v in re.findall(
+        r"^\s*(\d+)[*+-]?\s+(\d+(?:\.\d+)?)\s*$", texte.rpartition("PID")[2], re.M)}
+
+
 def lire_nettop(texte):
     """Octets reçus et envoyés par processus, depuis son lancement : {pid: (recu, envoye)}."""
     return {int(pid): (int(recu), int(envoye)) for pid, recu, envoye in re.findall(
@@ -359,9 +368,17 @@ def urgences(m):
     b = m["batterie"]
     if _batterie_faible(b):
         trouvees["batterie"] = (_batterie_faible(b), "Batterie faible",
-                                "Il reste %d %%%s." % (b["pourcentage"], ", soit %d min" % b[
-                                    "minutes"] if b["minutes"] else ""))
+                                "Il reste %d %%%s.%s" % (
+                                    b["pourcentage"],
+                                    ", soit %d min" % b["minutes"] if b["minutes"] else "",
+                                    _plus_gourmande(b)))
     return trouvees
+
+
+def _plus_gourmande(b):
+    """« Google Chrome consomme le plus. », si une application se détache vraiment."""
+    apps = (b.get("partage") or {}).get("apps")
+    return " %s consomme le plus." % apps[0]["nom"] if apps and apps[0]["watts"] >= 1 else ""
 
 
 class Veilleur:
@@ -479,10 +496,10 @@ class Journal:
 class Collecteur:
     """Mesure la machine chaque seconde dans un fil d'exécution séparé."""
 
-    def __init__(self, journal=None, bilan=None, causes=None):
+    def __init__(self, journal=None, bilan=None, causes=None, energie=None):
         self._verrou = threading.Lock()
         self.journal = journal or Journal()
-        self.bilan, self.causes = bilan, causes
+        self.bilan, self.causes, self.energie = bilan, causes, energie
         self._instantane = None
         self._machine = None
         self._abonnes = []
@@ -494,6 +511,8 @@ class Collecteur:
         self._noms = {}      # numéro de processus: nom de son application
         self._trafic = None  # (date, {pid: (recu, envoye)}) de la dernière lecture
         self._dossiers = {}
+        self._impacts_apres = 0  # date de la prochaine lecture des impacts énergétiques
+        self._top = None         # numéro du `top` lancé par Vigie
 
     def abonner(self, fonction):
         self._abonnes.append(fonction)
@@ -559,6 +578,12 @@ class Collecteur:
             "allume_depuis": int(time.time() - psutil.boot_time()),
             "historique": {k: list(v) for k, v in self._hist.items()},
         }
+        if self.energie and m["batterie"]:
+            self.energie.ajouter(m["batterie"])
+            m["batterie"] = dict(m["batterie"], partage=self.energie.en_ce_moment())
+            if MAC and self.energie.sur_batterie() and time.monotonic() > self._impacts_apres:
+                self._impacts_apres = time.monotonic() + 60
+                threading.Thread(target=self._lire_impacts, daemon=True).start()
         m["verdict"] = verdict(m)
         m["alertes"] = alertes(m)
         m["niveaux"] = niveaux(m)
@@ -614,6 +639,34 @@ class Collecteur:
         if precedent is None or maintenant - precedent[0] > 30:
             return None  # il faut deux lectures rapprochées pour connaître un débit
         return debits_par_application(precedent[1], actuel, maintenant - precedent[0], self._noms)
+
+    def _lire_impacts(self):
+        """Une fois par minute, sur batterie : `top` compare deux lectures à 20 s d'écart.
+
+        C'est le seul outil de macOS qui donne l'impact énergétique sans mot de passe.
+        """
+        try:
+            p = subprocess.Popen(
+                (chemin("top"), "-l", "2", "-s", "20", "-F", "-R", "-stats", "pid,power"),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                env=dict(os.environ, LC_ALL="C", LANG="C"), close_fds=False)
+            self._top = p.pid
+            try:
+                lus = lire_impacts(p.communicate(timeout=50)[0].decode("utf-8", "replace"))
+            except subprocess.TimeoutExpired:
+                p.kill()
+                lus = {}
+        except OSError as e:
+            print("Impact énergétique illisible :", repr(e), file=sys.stderr)
+            lus = {}
+        if not any(lus.values()):  # sans lui, Vigie se fie au travail du processeur
+            self._impacts_apres = time.monotonic() + 1800
+            return
+        groupes, noms = {}, dict(self._noms)
+        noms[0] = "Noyau de macOS"
+        for pid, v in lus.items():
+            groupes[noms.get(pid)] = groupes.get(noms.get(pid), 0) + v
+        self.energie.impacts(groupes)
 
     def _ram(self):
         v = psutil.virtual_memory()
@@ -708,6 +761,9 @@ class Collecteur:
         connus, noms = {}, {}
 
         def trouver(p):
+            if p["pid"] == self._top:
+                noms[p["pid"]] = "Vigie"  # c'est elle qui l'a lancé
+                return "Vigie", None
             cle = (p["pid"], p["nom"])  # le nom protège d'un numéro réutilisé
             executable = self._executables.get(cle)
             if executable is None:
@@ -726,6 +782,8 @@ class Collecteur:
             self.bilan.applications(apps, dossiers, psutil.cpu_count() or 1)
         if self.causes:
             self.causes.applications(apps)
+        if self.energie:
+            self.energie.applications(apps)
         return {"applications": gourmands(apps, 8)}
 
     def dossier_application(self, nom):

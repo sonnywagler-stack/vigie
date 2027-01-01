@@ -46,7 +46,7 @@
     <article class="bac" data-cle="batterie">
       <button class="prise" aria-expanded="false" aria-label="Batterie"></button>
       <div class="texte"><b class="chiffre" id="bat-total">–</b><span class="nom">Batterie</span><span class="sous" id="bat-detail"></span></div>
-      <div class="detail"><h2>Batterie</h2><ul class="legende" id="bat-legende"></ul></div>
+      <div class="detail"><div id="bat-partage" hidden><h2>Consommation en ce moment</h2><ol id="procs-bat"></ol></div><button class="principal" id="vers-batterie">Ce qui vide la batterie</button><h2>Batterie</h2><ul class="legende" id="bat-legende"></ul></div>
     </article>
     <article class="bac" data-cle="net">
       <div class="texte"><b class="chiffre" id="net-total">–</b><span class="nom">sélectionnés</span><span class="sous" id="net-sous"></span></div>
@@ -57,7 +57,8 @@
   <section class="page" id="bilan" role="tabpanel" aria-labelledby="t-bilan" hidden>
     <div class="titre pour-jour"><div><h2 class="grand" id="pq-titre">Dernières 24 heures</h2><p id="pq-detail">Lecture en cours…</p></div></div>
     <div class="titre pour-semaine" hidden><div><h2 class="grand" id="bi-titre">Vos 7 derniers jours</h2><p id="bi-detail">Lecture en cours…</p></div><label class="bascule"><input type="checkbox" role="switch" id="bi-lundi"><i aria-hidden="true"></i>M'en parler le lundi</label></div>
-    <div class="filtres"><div class="choix" id="bi-epoques" role="group" aria-label="Période du bilan"><button data-epoque="jour" aria-pressed="true">24 heures</button><button data-epoque="semaine" aria-pressed="false">7 jours</button></div></div>
+    <div class="titre pour-batterie" hidden><div><h2 class="grand" id="en-titre">Sur batterie</h2><p id="en-detail">Lecture en cours…</p></div></div>
+    <div class="filtres"><div class="choix" id="bi-epoques" role="group" aria-label="Période du bilan"><button data-epoque="jour" aria-pressed="true">24 heures</button><button data-epoque="semaine" aria-pressed="false">7 jours</button><button data-epoque="batterie" aria-pressed="false">Batterie</button></div></div>
     <div class="pour-jour" id="pq">
       <div id="pq-cadre"><canvas id="pq-courbe" tabindex="0" role="slider" aria-label="Moment de la journée"></canvas></div>
       <div class="cles" aria-hidden="true"><span><i style="background:var(--t-cpu)"></i>Processeur</span><span><i style="background:var(--t-ram)"></i>Mémoire</span><span id="pq-cle"><i></i>Ralentissement</span></div>
@@ -65,6 +66,15 @@
       <p id="pq-phrase"></p>
       <div id="pq-colonnes"><div><h3>Processeur</h3><ul class="fichiers apps" id="pq-apps"></ul></div><div><h3>Mémoire</h3><ul class="fichiers apps" id="pq-memoires"></ul></div></div>
       <div id="pq-tous" hidden><h2>Quand ça a ramé</h2><p id="pq-note" hidden></p><ol class="fichiers apps" id="pq-liste"></ol></div>
+    </div>
+    <div id="en" hidden>
+      <div id="en-cadre"><canvas id="en-courbe" tabindex="0" role="slider" aria-label="Moment de la décharge"></canvas></div>
+      <div class="cles"><span><i style="background:var(--t-batterie)"></i>Consommation</span><span id="en-cle"><i></i>Veille</span><b id="en-quand"></b></div>
+      <h2>Ce qui a vidé la batterie</h2>
+      <p id="en-phrase"></p>
+      <ul class="fichiers apps" id="en-parts"></ul>
+      <p class="aide">Une estimation : macOS donne la puissance totale et l'activité de chaque application, pas ce que chacune consomme.</p>
+      <div id="en-tous" hidden><h2>Cette semaine</h2><ol class="fichiers apps" id="en-liste"></ol></div>
     </div>
     <div class="pour-semaine" id="bi-semaine" hidden>
     <dl id="bi-chiffres"></dl>
@@ -143,6 +153,7 @@
 <script src="liquide.js"></script>
 <script src="principal.js"></script>
 <script src="pourquoi.js"></script>
+<script src="batterie.js"></script>
 <script src="disques.js"></script>
 <script src="nettoyage.js"></script>
 </html>
